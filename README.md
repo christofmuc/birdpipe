@@ -69,7 +69,7 @@ Pass the file path printed by the second command to `--occurrences` on an identi
 
 Image processing and inference run locally. Optional place lookup uses [GBIF](https://www.gbif.org/) for regions and observations and [Photon](https://github.com/komoot/photon) for other place names, using [OpenStreetMap contributors’ data](https://www.openstreetmap.org/copyright). Lookup sends area queries only. Reports can include copies of photographs, file paths, timestamps and GPS coordinates. Treat them as private.
 
-Windows x64 has been tested with CPU and NVIDIA CUDA inference. The macOS workflow checks the build and model-free tests. End-to-end inference on macOS and Linux still needs validation.
+Windows x64 has been tested with CPU and NVIDIA CUDA inference. The [Windows](https://github.com/christofmuc/birdpipe/actions/workflows/windows.yml) and [macOS](https://github.com/christofmuc/birdpipe/actions/workflows/macos.yml) workflows build the CLI, run model-free tests and load the native CPU runtime. End-to-end inference on macOS and Linux still needs validation.
 
 ## Guides
 

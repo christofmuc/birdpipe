@@ -1,0 +1,43 @@
+name: Windows engine
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked --release --bins
+      - run: cargo test --locked --release
+      - name: Verify the Windows x64 CPU runtime without models
+        run: |
+          $package = 'onnxruntime-win-x64-1.32.0'
+          $archive = Join-Path $env:RUNNER_TEMP "$package.zip"
+          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/$package.zip" -OutFile $archive
+          $expected = 'aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127'
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'ONNX Runtime checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $env:ORT_DYLIB_PATH = Join-Path $env:RUNNER_TEMP "$package/lib/onnxruntime.dll"
+          cargo test --locked --release --bin birdpipe -- --ignored --exact review::verifies_native_runtime
+      - name: Resolve a country offline
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'Birdpipe places'
+          $area = .\target\release\birdpipe.exe --resolve-place JP --place-cache $cache --area-only | ConvertFrom-Json
+          if ($area.scope -ne 'country=JP') { throw 'Unexpected country resolution' }
+      - name: Report an unavailable original in a path containing spaces
+        run: |
+          $batch = Join-Path $env:RUNNER_TEMP 'Birdpipe smoke/000001'
+          New-Item -ItemType Directory -Path $batch | Out-Null
+          $job = '{"mode":"embedded","backend":"cpu","trial":true,"photos":[{"id":"one","error":"Offline"}]}'
+          Set-Content -LiteralPath "$batch/job.json" -Value $job -Encoding utf8
+          .\target\release\birdpipe.exe --batch $batch
+          if ($LASTEXITCODE -ne 0) { throw 'Batch failed' }
+          if ((Get-Content "$batch/processed.txt") -ne '0') { throw 'Unexpected processed count' }
+          if ((Import-Csv "$batch/../evaluation.csv").status -ne 'preview-error') { throw 'Missing preview error' }
+          if (!(Test-Path "$batch/../index.html")) { throw 'Missing run index' }
