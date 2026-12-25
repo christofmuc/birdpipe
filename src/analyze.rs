@@ -31,9 +31,12 @@ pub struct Options {
     /// Leave the report closed
     #[arg(long)]
     no_open: bool,
-    /// Maximum photos per interactive report
-    #[arg(long,default_value_t=50,value_parser=clap::value_parser!(u32).range(1..))]
-    batch_size: u32,
+    /// Suppress progress messages, keeping warnings, errors and the report path
+    #[arg(short, long)]
+    quiet: bool,
+    /// Split into reports of at most N photos (default: one report for all photos)
+    #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+    batch_size: Option<u32>,
     #[command(flatten)]
     models: models::Options,
 }
@@ -91,6 +94,49 @@ fn photo(p: &Path, id: usize) -> Result<Value> {
     Ok(row)
 }
 
+pub(crate) fn wait_for_report(
+    child: &mut std::process::Child,
+    report: &Path,
+    total: usize,
+) -> Result<std::process::ExitStatus> {
+    use std::{io::IsTerminal, time::Duration};
+    let path = report.join(".progress");
+    let terminal = std::io::stderr().is_terminal();
+    let mut last = 0;
+    eprintln!("Analyzing {total} photos...");
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if terminal && last > 0 {
+                eprintln!();
+            }
+            return Ok(status);
+        }
+        // Opening the file gets the current length even while the worker
+        // still holds its write handle on Windows.
+        if let Ok(meta) = fs::File::open(&path).and_then(|f| f.metadata()) {
+            let n = meta.len() as usize;
+            if n > last && n <= total {
+                let pct = 100 * n / total;
+                if terminal {
+                    eprint!("\rAnalyzing {n}/{total} ({pct}%)");
+                } else if last == 0 || n == total || pct / 5 > (100 * last / total) / 5 {
+                    eprintln!("Analyzing {n}/{total} ({pct}%)");
+                }
+                last = n;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+fn report_path(output: &Path, single: bool) -> PathBuf {
+    if single {
+        output.join("000001").join("report").join("index.html")
+    } else {
+        output.join("index.html")
+    }
+}
+
 pub fn run(opts: Options) -> Result<()> {
     let mut files = Vec::new();
     for p in &opts.inputs {
@@ -110,13 +156,27 @@ pub fn run(opts: Options) -> Result<()> {
         "Choose a new report directory. {} exists",
         output.display()
     );
+    if !opts.quiet {
+        eprintln!("Found {} photos", files.len());
+    }
     let (layout, backend) = opts.models.resolve()?;
+    if !opts.quiet {
+        eprintln!("Backend {backend:?}");
+    }
     ensure!(
         layout.runtime.is_absolute() && layout.runtime.is_file(),
         "ONNX Runtime missing at {}. Set ORT_DYLIB_PATH or see SETUP.md",
         layout.runtime.display()
     );
-    models::prepare(&layout, backend, None, false, !opts.offline, false)?;
+    models::prepare(
+        &layout,
+        backend,
+        None,
+        false,
+        !opts.offline,
+        false,
+        opts.quiet,
+    )?;
     let backend = match backend {
         Backend::Cpu => "cpu",
         Backend::Cuda => "cuda",
@@ -125,20 +185,25 @@ pub fn run(opts: Options) -> Result<()> {
     fs::create_dir_all(output.parent().context("Invalid output path")?)?;
     fs::create_dir(&output)?;
     fs::write(output.join(".birdpipe"), "1")?;
-    let size = opts.batch_size as usize;
+    let size = opts.batch_size.map_or(files.len(), |n| n as usize);
     let batches = files.chunks(size);
     let count = batches.len();
     let mut done = 0usize;
     for (i, batch) in batches.enumerate() {
         let dir = output.join(format!("{:06}", i + 1));
         fs::create_dir(&dir)?;
-        eprintln!("Batch {}/{count} ({} photos)", i + 1, batch.len());
+        if !opts.quiet {
+            if count > 1 {
+                eprintln!("Batch {}/{count} ({} photos)", i + 1, batch.len());
+            }
+            eprintln!("Preparing photos...");
+        }
         let photos = batch
             .iter()
             .enumerate()
             .map(|(j, p)| photo(p, i * size + j + 1))
             .collect::<Result<Vec<_>>>()?;
-        let job = json!({"mode":"standalone","backend":backend,"place":opts.place,"online":opts.online,"photos":photos});
+        let job = json!({"mode":"standalone","showProgress":!opts.quiet,"backend":backend,"place":opts.place,"online":opts.online,"photos":photos});
         fs::write(dir.join("job.json"), serde_json::to_vec_pretty(&job)?)?;
         batch::run_with(&dir, Some(&layout))
             .with_context(|| format!("Processing {}", dir.display()))?;
@@ -146,13 +211,11 @@ pub fn run(opts: Options) -> Result<()> {
             eprintln!("{w}")
         }
         done += fs::read_to_string(dir.join("processed.txt"))?.parse::<usize>()?;
-        eprintln!("Analyzed {done} of {} photos", files.len());
+        if !opts.quiet {
+            eprintln!("Analyzed {done} of {} photos", files.len());
+        }
     }
-    let report = output.join(if count == 1 && done == files.len() {
-        "000001/report/index.html"
-    } else {
-        "index.html"
-    });
+    let report = report_path(&output, count == 1 && done == files.len());
     println!("{}", report.display());
     if !opts.no_open {
         let opener = if cfg!(windows) {
@@ -178,6 +241,42 @@ pub fn run(opts: Options) -> Result<()> {
 mod tests {
     use super::*;
     use clap::Parser;
+    #[test]
+    fn report_paths_use_native_separators() -> Result<()> {
+        let root = std::path::absolute("results/my shoot")?;
+        for single in [true, false] {
+            let path = report_path(&root, single);
+            let expected = if single {
+                ["000001", "report", "index.html"].join(std::path::MAIN_SEPARATOR_STR)
+            } else {
+                "index.html".to_owned()
+            };
+            assert_eq!(path.strip_prefix(&root)?.as_os_str(), expected.as_str());
+            #[cfg(windows)]
+            assert!(!path.to_string_lossy().contains('/'));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn one_report_unless_explicitly_split() {
+        for (extra, expected, quiet) in [
+            (vec![], None, false),
+            (vec!["--batch-size", "50", "-q"], Some(50), true),
+            (vec!["--quiet"], None, true),
+        ] {
+            let args = crate::Args::try_parse_from(
+                ["birdpipe", "analyze", "folder"].into_iter().chain(extra),
+            )
+            .unwrap();
+            let Some(crate::Action::Analyze(opts)) = args.command else {
+                panic!()
+            };
+            assert_eq!(opts.batch_size, expected);
+            assert_eq!(opts.quiet, quiet);
+        }
+    }
+
     #[test]
     fn command_lines() {
         for args in [

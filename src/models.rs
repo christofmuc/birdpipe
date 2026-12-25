@@ -73,13 +73,15 @@ impl Asset {
         verify(p, &self.sha256)
     }
 
-    fn fetch(&self, part: &Path, url: &str) -> Result<()> {
+    fn fetch(&self, part: &Path, url: &str, quiet: bool) -> Result<()> {
         let start = match fs::metadata(part) {
             Ok(m) if m.len() < self.size => m.len(),
             Ok(m) if m.len() == self.size && self.check(part).is_ok() => return Ok(()),
             _ => 0,
         };
-        eprintln!("Downloading {} ({start}/{} bytes)", self.path, self.size);
+        if !quiet {
+            eprintln!("Downloading {} ({start}/{} bytes)", self.path, self.size);
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
             .timeout_connect(Some(Duration::from_secs(30)))
@@ -105,6 +107,7 @@ impl Asset {
             status,
             range.as_deref(),
             res.body_mut().as_reader(),
+            quiet,
         )
     }
     fn receive(
@@ -114,6 +117,7 @@ impl Asset {
         status: u16,
         range: Option<&str>,
         body: impl Read,
+        quiet: bool,
     ) -> Result<()> {
         let offset = match status {
             200 => 0,
@@ -139,12 +143,14 @@ impl Asset {
                 break;
             }
             n += bytes;
-            eprintln!(
-                "{}  {} / {} MiB",
-                self.path,
-                (offset + n) >> 20,
-                self.size >> 20
-            );
+            if !quiet {
+                eprintln!(
+                    "{}  {} / {} MiB",
+                    self.path,
+                    (offset + n) >> 20,
+                    self.size >> 20
+                );
+            }
         }
         ensure!(
             offset + n == self.size,
@@ -154,14 +160,16 @@ impl Asset {
         f.sync_all()?;
         Ok(())
     }
-    fn install(&self, dest: &Path, source: Option<&Path>) -> Result<()> {
+    fn install(&self, dest: &Path, source: Option<&Path>, quiet: bool) -> Result<()> {
         fs::create_dir_all(dest.parent().unwrap())?;
         let part = dest.with_added_extension("part");
         if let Some(src) = source {
-            eprintln!("Importing {}", src.display());
+            if !quiet {
+                eprintln!("Importing {}", src.display());
+            }
             fs::copy(src, &part)?;
         } else {
-            self.fetch(&part, self.url.as_deref().context("No public URL")?)?;
+            self.fetch(&part, self.url.as_deref().context("No public URL")?, quiet)?;
         }
         if let Err(e) = self.check(&part) {
             fs::remove_file(&part)?;
@@ -223,7 +231,6 @@ impl Options {
                 Backend::Cpu
             }
         });
-        eprintln!("Backend {backend:?}");
         Ok((layout, backend))
     }
 }
@@ -247,6 +254,7 @@ fn status(layout: &Layout, backend: Backend) -> Result<()> {
 }
 pub fn doctor(opts: Options) -> Result<()> {
     let (layout, backend) = opts.resolve()?;
+    eprintln!("Backend {backend:?}");
     let version = crate::review::library_version(&layout.runtime);
     match &version {
         Ok(v) => eprintln!("ONNX Runtime {v} at {}", layout.runtime.display()),
@@ -265,11 +273,21 @@ pub fn run(action: Action) -> Result<()> {
     match action {
         Action::Status(opts) => {
             let (l, b) = opts.resolve()?;
+            eprintln!("Backend {b:?}");
             status(&l, b)
         }
         Action::Install(i) | Action::Update(i) => {
             let (l, b) = i.opts.resolve()?;
-            prepare(&l, b, i.from.as_deref(), i.encoder_only, !i.offline, true)
+            eprintln!("Backend {b:?}");
+            prepare(
+                &l,
+                b,
+                i.from.as_deref(),
+                i.encoder_only,
+                !i.offline,
+                true,
+                false,
+            )
         }
     }
 }
@@ -283,6 +301,7 @@ pub fn prepare(
     encoder_only: bool,
     download: bool,
     verify_all: bool,
+    quiet: bool,
 ) -> Result<()> {
     let assets = files(b, encoder_only)?;
     let ready = |a: &Asset| {
@@ -326,10 +345,12 @@ pub fn prepare(
         missing.join(", ")
     );
     for (a, dest, src) in pending {
-        a.install(&dest, src.as_deref())
+        a.install(&dest, src.as_deref(), quiet)
             .with_context(|| format!("Installing {}", dest.display()))?;
     }
-    eprintln!("Model files ready at {}", l.models.display());
+    if !quiet {
+        eprintln!("Model files ready at {}", l.models.display());
+    }
     Ok(())
 }
 
@@ -374,24 +395,24 @@ mod tests {
             sha256: format!("{:x}", Sha256::digest(b"abcdef")),
             url: None,
         };
-        assert!(a.receive(&part, 0, 200, None, &b"abc"[..]).is_err());
+        assert!(a.receive(&part, 0, 200, None, &b"abc"[..], true).is_err());
         assert!(
-            a.receive(&part, 3, 206, Some("bytes 1-3/6"), &b"def"[..])
+            a.receive(&part, 3, 206, Some("bytes 1-3/6"), &b"def"[..], true)
                 .is_err()
         );
         assert_eq!(fs::read(&part)?, b"abc");
-        a.receive(&part, 3, 206, Some("bytes 3-5/6"), &b"def"[..])?;
+        a.receive(&part, 3, 206, Some("bytes 3-5/6"), &b"def"[..], true)?;
         a.check(&part)?;
-        a.receive(&part, 3, 200, None, &b"abcdef"[..])?;
+        a.receive(&part, 3, 200, None, &b"abcdef"[..], true)?;
         a.check(&part)?;
         let source = root.join("source");
         fs::write(&dest, "old")?;
         fs::write(&source, "xxxxxx")?;
-        assert!(a.install(&dest, Some(&source)).is_err());
+        assert!(a.install(&dest, Some(&source), true).is_err());
         assert!(!part.exists());
         assert_eq!(fs::read(&dest)?, b"old");
         fs::write(&source, "abcdef")?;
-        a.install(&dest, Some(&source))?;
+        a.install(&dest, Some(&source), true)?;
         a.check(&dest)?;
         fs::remove_dir_all(root)?;
         Ok(())

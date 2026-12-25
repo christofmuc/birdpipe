@@ -236,6 +236,16 @@ pub fn run(
         std::fs::create_dir_all(dir)?;
     }
     let mut features = Vec::new();
+    // A worker outlives the caller and has no terminal. Use one byte per
+    // classified photo in the fresh report directory for best-effort progress.
+    let counter = args
+        .report
+        .as_ref()
+        .filter(|_| args.worker_dir.is_some())
+        .map(|dir| dir.join(".progress"));
+    let mut progress = counter
+        .as_ref()
+        .and_then(|path| std::fs::File::create_new(path).ok());
     // Rendezvous bounds the pipeline to one image per stage and preserves order.
     std::thread::scope(|scope| -> Result<()> {
         let (tx, rx) = std::sync::mpsc::sync_channel(0);
@@ -291,6 +301,9 @@ pub fn run(
             }
             features.push(frame);
             results.push(row);
+            if let Some(file) = &mut progress {
+                let _ = io::Write::write_all(file, b".");
+            }
         }
         producer.join().expect("detector thread panicked")
     })?;
@@ -298,7 +311,12 @@ pub fn run(
         "backend":clap::ValueEnum::to_possible_value(&args.backend).unwrap().get_name(),
         "worker_pid":args.worker_dir.as_ref().map(|_| std::process::id()),"worker_reused":reused,"detector":args.detector,"detector_sha256":detector.hash,"threshold":args.threshold,"recovery_threshold":args.recovery_threshold,
         "tile_size":args.tile_size,"startup_ms":startup,"results":results});
-    crate::review::finish(args, photos, &features, report)
+    let result = crate::review::finish(args, photos, &features, report);
+    if let (Some(file), Some(path)) = (progress, counter) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 #[test]

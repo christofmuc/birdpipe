@@ -42,7 +42,7 @@ birdpipe analyze ./photos --recursive --output ./results --place "Utah" --online
 birdpipe analyze photo.NEF photo.jpg --offline --no-open
 ```
 
-Birdpipe reads JPEGs, PNGs and Nikon NEF previews. It uses Mask R-CNN and checks for non-birds. The default batch size is 50. For larger shoots, open the combined index and follow a link to each interactive report. Place lookup uses cached monthly data unless you pass `--online`. The online lookup can disclose the place query to external services. Photos stay local.
+Birdpipe reads JPEGs, PNGs and Nikon NEF previews. It uses Mask R-CNN and checks for non-birds. One interactive report covers the whole shoot by default. Use `--batch-size 100` to split it into reports of up to 100 photos with a combined index. Progress goes to stderr. Use `--quiet` to hide progress and `--no-open` to skip launching the browser. Place lookup uses cached monthly data unless you pass `--online`. The online lookup can disclose the place query to external services. Photos stay local.
 
 The [asset installer](SETUP.md#standalone-setup) downloads the encoder. The detector and text bundles still need local preparation or import. See the [redistribution review](DISTRIBUTION.md).
 

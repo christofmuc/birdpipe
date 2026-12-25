@@ -93,7 +93,7 @@ fn directory(args: &Args) -> Result<PathBuf> {
 // PowerShell and Command::output wait for EOF on their capture pipes. Even
 // with redirected stdio, CreateProcess may also inherit the original handles.
 #[cfg(windows)]
-fn detach_pipes() -> Result<()> {
+pub(crate) fn detach_pipes() -> Result<()> {
     use windows_sys::Win32::{
         Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
         System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},

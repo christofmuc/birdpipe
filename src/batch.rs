@@ -20,6 +20,8 @@ use std::{
 #[serde(rename_all = "camelCase")]
 struct Job {
     mode: String,
+    #[serde(default)]
+    show_progress: bool,
     backend: String,
     photos: Vec<Value>,
     #[serde(default)]
@@ -197,13 +199,22 @@ fn engine(dir: &Path, job: &Job, layout: &Layout) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // The worker can outlive both this process and its engine client.
+        // Keep the original caller's capture pipes out of both children.
+        crate::worker::detach_pipes()?;
         cmd.creation_flags(0x08000000);
     }
-    let status = cmd
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(dir.join("engine.log"))?)
-        .status()?;
+        .spawn()?;
+    let status = if job.mode == "standalone" && job.show_progress {
+        let total = job.photos.iter().filter(|p| p["file"].is_string()).count();
+        crate::analyze::wait_for_report(&mut child, &dir.join("report"), total)?
+    } else {
+        child.wait()?
+    };
     ensure!(status.success(), "Engine failed ({status}). See engine.log");
     Ok(())
 }
