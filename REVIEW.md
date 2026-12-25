@@ -1,0 +1,189 @@
+# Context and local review
+
+With [the runtime and bundle installed](README.md) and [the detector ready](DETECTION.md), run from PowerShell.
+
+```powershell
+.\target\release\birdpipe.exe --backend cuda16 --detector mask --recovery-threshold 0.15 --report reports/day1 a.jpg b.jpg c.jpg
+```
+
+Open `reports/day1/index.html`. Use the arrows to move between photos, select numbered regions and switch between original, mask, shadow and wider-context rankings. Use Needs review to focus on photos without a clear subject. Open the report with `#review` to go straight to a nonempty queue. All diagnostics includes cleared photos with warnings. Multiple species finds photos with at least two distinct species. Select each subject to inspect its crop. When a verdict has supporting regions, the overlay initially shows those regions. Reveal other boxes to inspect excluded detections and unresolved candidates. The Bursts filter shows frames with an independent consensus suggestion. The report keeps the initial choice visible when a different variant leads. It never writes to the originals or a catalog.
+
+Use a new report directory. It contains original JPEG/PNG copies in `photos/`, `index.html` and `results.json`. Treat the entire folder as private. It can contain precise GPS, timestamps, local source paths, original EXIF and optional embeddings. Keep these files together. No server, API key, Python or network is needed for review. Without `--report` the CLI prints the same results to stdout without copying photos.
+
+## Model inputs and genus suggestions
+
+Detector reports save RGB pixels just before normalization in views/*.png. Select a thumbnail to switch between the 224 by 224 model inputs and rankings. The soft mask retains 35% background texture and uses the detector mask to restore the subject. It is separate from the highlighted detection overlay. Append #photo=3&region=1&view=mask to the report URL to open a specific view. Photo positions start at zero and region numbers start at one.
+
+A genus suggestion requires different visual species leaders in the padded crop and soft mask. Both must put at least 0.8 of their score on the same genus among the top five, without renormalizing. Available shadow, context and location-weighted crop and mask leaders must support that genus too. Only a single region can extend this decision to the frame, and the frame's visual and selected leaders must also agree on genus. Non-bird rejections take precedence. The heuristic flags uncertainty for review.
+
+These results carry suggestion.rank equal to genus, suggestion_source equal to shared_genus and the species_unresolved flag. The scientific field holds a genus followed by sp. and no species score is assigned. Larus is displayed as Gull. Other genera use the Latin genus. Full species alternatives remain in the original rankings. A genus-only decision cannot vote in a species burst.
+
+## Input contract v1
+
+Use positional image paths or a UTF-8 JSON file passed via `--manifest`. Relative entries resolve beside the manifest. The following example illustrates the format with invented metadata.
+
+```json
+{
+  "version": 1,
+  "photos": [
+    {
+      "file": "exports/one.jpg",
+      "id": "catalog-475",
+      "stream": "camera-A",
+      "metadata": {
+        "capture_time": "2025-02-26T18:06:19",
+        "subsecond": "059",
+        "latitude": 48.21,
+        "longitude": 11.73
+      }
+    },
+    { "file": "exports/two.png", "metadata": { "latitude": 48.21, "longitude": 11.73, "month": 2 } }
+  ]
+}
+```
+
+* Only `file` is required on each entry. Unknown fields, empty input, repeated IDs and unsupported versions are errors. Supply a persistent string ID to follow a photo across re-exports. Otherwise the ID is `sha256:` plus the original file digest, stable across moves and renames. Identical exports need different explicit IDs in one request.
+* Capture time is camera-local. Birdpipe reads EXIF DateTimeOriginal and its subseconds, then digitized time, then file EXIF DateTime. GPS is converted from signed hemispheres and degrees, minutes and seconds to decimal degrees. Missing or unreadable optional metadata leaves visual identification available.
+* A manifest can override capture time in the format above or EXIF format, subseconds as a string of 1–9 digits, GPS as a pair, and month as an integer 1–12. A new time clears old fractions. A supplied month overrides the local capture month only for seasonal lookup. Set a different stream for each camera or session with an independent clock. The default is the source directory.
+* Both modes return versioned JSON. Detector mode enables burst analysis. Whole-image mode can still use the cache and report. Use `--overlays` outside the report directory.
+
+## Named areas without GPS
+
+Use --occurrences with a named area JSON file to supply a place for the whole batch. The --resolve-place command prints the path to this file. The engine reads the area directly, preserving actual photo coordinates and using each capture month. No geocoder or network access is needed at inference time. The following example uses synthetic counts.
+
+~~~json
+{"version":1,"place":"Example lake","source":"Observation records","revision":"2025-01","months":{"5":{"Fulica atra":20}}}
+~~~
+
+A named place with 12 months, at least 100 distinct names and at least 10,000 bird records **in each month** uses a bounded multiplier. For a species with p reports per million bird records in the capture month the multiplier is `0.125 + 5.875 p / (p + 200)`. It stays between 0.125 and 6. The maximum relative advantage is 48 to 1. This is a ranking heuristic. Strong visual evidence can still win. The original visual ranking stays available. Coverage totals and the floor are in `occurrence.coverage`.
+
+For these caches, `surprises` preserves unusual visual leaders scoring at least 0.80 before weighting. Require the same species to lead the weighted ranking and survive species review. Frame alerts apply only to frame-based verdicts. Region alerts also require a detector score of at least 0.80 and exclude tentative detections, fragments and uncorroborated possible splits. A geographic boost alone cannot trigger an alert. Geographic means at least one local record and at most two records per million over all months. Names with zero local records cannot trigger either type of surprise. A missing record may reflect the cache or taxonomy. Otherwise seasonal means at least 20 records outside this month and a monthly share no more than one tenth of the share outside this month. Both shares use the corresponding total bird records. Counts pool all years. A strong crop requires visual and masked leaders to agree, visual and detector scores of at least 0.8 each, and no tentative, suspected fragment, split or clipped flag. These are review prompts. Check for taxonomy splits, synonyms, reporting bias and model errors before treating a suggestion as an unusual sighting.
+
+For sparse or partial caches each positive monthly count n multiplies visual evidence by 1 + 3n/(n + 20) before normalization. This heuristic reaches 2.5× at 20 records and approaches 4×. Unlisted species keep a multiplier of one. Counts pool all available years and reflect reporting effort. They have no checklist denominator. A missing capture month or missing month in the area file keeps visual suggestions unchanged. The review exposes both rankings, the place, data revision and source. Existing GPS-based site and grid formats still require coordinates.
+
+## Seasonal evidence
+
+Without `--occurrences`, there is no location lookup. The CLI only reads local files. For site-specific reporting frequency, export matching observation and sampling-event files from the [eBird Basic Dataset](https://support.ebird.org/en/support/solutions/articles/48000838205-download-ebird-data). Use the same region and years and include all species of interest. Unpack both tab-separated files. No downloads occur in the importer.
+
+```powershell
+.\target\release\birdpipe-ebird.exe --observations assets/ebd.txt --sampling assets/sampling.txt --latitude 48.21 --longitude 11.73 --radius-km 25 --revision "local extract 2025-12" --output assets/site.json
+.\target\release\birdpipe.exe --backend cuda16 --detector mask --manifest photos.json --occurrences assets/site.json --report reports/day2
+```
+
+The importer scans for complete checklists inside the radius, collapses shared group IDs, and counts each approved species once per visit. Species, subspecies groups and forms are matched at the binomial level. Complete visits without a report of a given species still contribute to the denominator. The importer pools calendar months across the years supplied. Restrict the input extract to the desired years and record them in the revision. The cache omits observers, comments and individual checklist coordinates.
+
+The site format is provider-neutral. Here is a synthetic example, also suitable for approved monthly aggregates from other providers.
+
+```json
+{
+  "version": 1, "source": "Example", "revision": "2015-2025",
+  "latitude": 48.21, "longitude": 11.73, "radius_km": 25,
+  "months": {
+    "2": { "checklists": 40, "counts": { "Fulica atra": 10, "Anas platyrhynchos": 28 } }
+  }
+}
+```
+
+The example gives Eurasian coot a reporting frequency of 10/40 = 25% in February. This describes the share of complete checklists in the selected area. Observer effort, habitat, reporting bias and incomplete taxonomic coverage all affect this statistic. It cannot establish presence at one point or the identity of a photographed bird.
+
+For a matched scientific name reported on k of N complete visits the ranking multiplier is `1 + 3k/(N+20)`. This exploratory choice caps the boost below 4× and reduces the influence of sparse samples. It gives the example coot a 1.5× multiplier. Missing names keep a factor of one. No species is excluded. We adjust the full label set before selecting five alternatives. A different top choice or an unlisted visual winner triggers review. Check for taxonomy synonyms and differences in species splits before interpreting an unlisted name.
+
+The site file only applies within its radius. To reuse multiple sites or existing GBIF presence lists, point `--occurrences` to a directory. Lookup rounds latitude and longitude to the nearest half degree, ties to even, then uses a filename such as `48.0_11.5_2.json`. Files may contain a site object or a legacy array of scientific names. Legacy presence lists provide only a 2× boost for listed names and supply no frequency. Missing GPS, missing month, a cache miss, an invalid file, an out-of-area site or no taxonomy overlap leaves the visual ranking available.
+
+### Online sources and Germany
+
+* The [Ornitho client from DDA](https://github.com/dda-dev/ornitho-client-python) exposes authenticated polygon and period queries. [DDA data access](https://www.dda-web.de/ornitho/datennutzung) requires an application for project use. For a German pilot, request aggregated complete-list totals and per-species positive-list counts for the same sites, months and years. Compare sample size, seasonal gaps and performance on held-out photos against eBird before preferring one provider.
+* The [standard eBird API](https://documenter.getpostman.com/view/664302/S1ENwy59?version=latest) exposes sightings. The separate [Status and Trends API](https://ebird.github.io/ebirdst/articles/api.html) offers downloads of [weekly occurrence rasters](https://ebird.github.io/ebirdst/reference/load_raster.html) for supported species and locations. Modeled probabilities would require a distinct evidence type. Do not convert them or rounded bar-chart frequencies into invented checklist counts.
+* No API calls, credentials or redistribution rights are assumed. The current importer accepts paired EBD files. Direct API synchronization and raster lookup are outside this version.
+
+## Burst rules
+
+Birdpipe considers adjacent single-region frames in camera-time order and retains the original input order in the output. Missing times or multiple regions break a sequence. It requires the same stream, a gap of at most three seconds, a total span of at most ten seconds, distinct file digests, normalized center displacement of at most 0.35 and no GPS jump above 1 km when comparable. A clipped subject breaks the sequence. A suspected fragment requires a mask prediction agreeing with the frame. In that case the masked embedding substitutes for the crop embedding.
+
+For both the previous and first frame, minimum BioCLIP cosine similarities are 0.75 for the scene and 0.65 for the subject. These checks reduce drift. They cannot establish individual identity. In a group of at least three, visual full-frame leaders scoring at least 0.8 vote with their scores. A suggestion needs two supporting votes and at least 65% of vote weight. Location weighting does not add votes. Original predictions and vote evidence remain visible, including conflicting frames. These thresholds are review heuristics.
+
+## Output contract v1
+
+The root has integer `version` 1, `backend`, `model_revision`, `taxonomy_revision` and ordered `results`. Detector mode adds `detector`, `detector_sha256`, threshold and tiling parameters. Consumers should check the version and tolerate new optional fields.
+
+| Field per photo | Meaning |
+| --- | --- |
+| `photo_id`, `file`, `width`, `height` | Stable ID, input path, oriented pixel dimensions |
+| `metadata`, `manifest_overrides` | Effective capture fields above, null where unavailable, and a list of overridden fields |
+| `occurrence` | Cache status, key, digest, source, revision, sample size and geographic scope where available |
+| `suggestions`, `weighted` | Visual top five and optional weighted top five |
+| `suggestion`, `suggestion_source` | Leading candidate for this view and whether the visual or weighted ranking supplied it |
+| `regions` | Ordered detections, empty in whole-image mode. Each has a local integer ID, a box, crop, detector score, optional mask and [variant rankings](DETECTION.md). Coordinates are oriented pixels with exclusive right and bottom edges. |
+| `burst` | Null or proposed taxon, photo IDs, individual votes, support, vote share, time span and minimum similarities |
+| `review_reasons` | Manual queue reasons on photos and detailed warnings on individual regions |
+| `photo_fallback`, `report_image`, `overlay` | Optional fallback indication and generated asset paths |
+
+Every ranked label includes `id`, `scientific`, `common`, `score` and optional `occurrence` with `factor`, `reports` and `frequency`. Scores are relative ranking evidence. Region fields `original`, `masked`, `shadow` retain the visual ranking and `weighted`, `masked_weighted`, `shadow_weighted` contain the corresponding optional weighted ranking. A wider context has its own `suggestions` and `weighted`. A burst recommendation is advisory and never replaces an individual prediction.
+
+## Checks on local data
+
+An 11-photo run used Set1 frames 2380–2388 and the flock and two-skua PNGs. The first four grebe frames agreed. Frames 2385–2387 produced a Little grebe suggestion with two of three votes and 65.4% of vote weight. The New Zealand grebe prediction on 2385 remained visible with a disagreement flag. The tentative 2384 frame stayed separate. Multi-bird frames received no burst. The flock used the existing March cache with 144 names. The seven-image whole-frame CUDA FP16 regression matched all 35 reference positions.
+
+The [Cornell auk example files](https://github.com/CornellLabofOrnithology/auk/tree/master/inst/extdata) exercised the EBD importer independently. With a 40 km test radius around 1.35, 103.82 it found 166 complete January visits and 49 reports of Todiramphus chloris. The example is species-filtered. It tests the calculation and cannot establish coverage in Germany.
+
+## Camera JPEGs from Nikon NEFs
+
+Extract into a new directory without initializing ONNX or developing the sensor data. Use a list of NEFs or pass a version 1 input manifest with NEF paths, stable IDs and optional metadata instead. The generated manifest contains only successful inputs.
+
+~~~powershell
+.\target\release\birdpipe.exe --extract-previews previews .\one.NEF .\two.NEF
+.\target\release\birdpipe.exe --manifest previews\manifest.json --backend cuda16 --detector mask --recovery-threshold 0.15 --report reports\camera
+~~~
+
+The reader handles classic little- and big-endian TIFF headers with Nikon JPEG offset/length entries in IFD0 SubIFDs. It examines the first 2 MiB for directories and EXIF, then reads bounded JPEG candidates by file offset. It picks the largest pixel area with valid JPEG framing and readable dimensions, at least 640 pixels on the long edge, at most 120 megapixels and 64 MiB. It skips thumbnails and unsupported layouts. Compressed image data stays intact. A non-default NEF orientation is supplied in an EXIF segment for display and inference. Camera capture time, subseconds and GPS when available travel in the manifest.
+
+Check extraction.json for per-input errors, dimensions before rotation and elapsed milliseconds. The command fails if all inputs fail. A partial batch can still be analyzed. IDs default to selection positions when no explicit ID is provided. Use stable IDs to match results across runs. Keep these outputs private just like the review folder.
+
+## Photo verdict
+
+With detection enabled, each photo has a separate `verdict`. The original frame `suggestion`, alternatives and region predictions remain accessible. The verdict is a review heuristic. It has no probability score and uses no historical labels.
+
+- A tentative center box can qualify as recovered when it is isolated, unclipped, free of fragment and split flags, and beats the non-bird alternative by at least 5. Require matching visual and final leaders at 0.90 or higher plus a matching mask or wider view at 0.90. Alternatively require the original and shadow-lifted views to agree at 0.98 or higher with the same final leader at 0.90. For recovered boxes, keep mask disagreements visible without withholding the crop species. These cutoffs are experimental.
+- Exclude all other tentative boxes, rejected regions and suspected fragments. Retain a possible split only with detector score at least 0.90 and a shared visual leader across crop, mask and wider context scoring at least 0.50, 0.80 and 0.80 respectively. Keep supported genus labels and species suggestions scoring at least 0.5 after any local weighting.
+- A single eligible region supplies the verdict. Multiple eligible regions can support the same label or supply several distinct labels. `taxa` lists them in subject order. With no usable localization, show the frame suggestion or withhold it for a likely non-bird. A localized bird with uncertain species does not trigger a frame fallback. Mark a fragment with matching mask support separately.
+- Order eligible regions by detector score divided by 1 + (center distance / 0.30) squared. Apply a factor of 0.8 for clipping and 1.25 for an identification repeated by at least two non-overlapping regions. The latter is capped regardless of flock size. The first region determines `primary` and `primary_region`. Subject selection leaves each species ranking intact.
+- `regions` lists eligible IDs. `center_candidate` points to a tentative central detection for review. `unlisted` flags verdict species missing from the monthly cache when available. Absence from the cache does not rule out a species.
+
+### Species uncertainty
+
+A non-tentative, non-rejected region without a fragment or split warning can have an unresolved identity. Withhold a species if the leading score is below 0.50, the lead over the next candidate is below 0.15, weighting changes a visual winner scoring at least 0.80, or the mask favors another species at 0.60 or more. When monthly coverage is available, also withhold an unlisted regional species below 0.80. Stronger unlisted candidates remain eligible. These are review thresholds on ranking scores, not calibrated probabilities.
+
+Keep the shared genus if the competing leaders agree on it, both the original and selected rankings give the genus at least 0.80 combined top-five support, and no strong mask contradicts it. The existing crop and mask genus rule also remains in effect. Otherwise a localized but unidentifiable bird has a null region suggestion and an unresolved source. With no other usable identification the verdict method is unresolved. The region uncertainty object records candidates and reasons. The visual and weighted lists remain available.
+
+A mask with foreground covering at least a quarter of one boundary continuously may cut off the subject. Suppress its species veto only if detection reaches 0.80, the original crop leader scores at least 0.65, the weighted crop retains that species at 0.90 or higher, and the weighted mask agrees at 0.60 or higher. Mark the region for inspection with `mask_edge_contact`. This does not repair the segmentation.
+
+The initial view opens the primary region. For region-based verdicts, photo diagnostics reflect eligible and unresolved birds. Frame diagnostics are available separately in `frame_review_reasons` and the Whole frame view. For frame fallback, retain the frame diagnostics in the photo review queue.
+
+### Manual review queue
+
+With detection enabled, any accepted species clears the photo if its final crop score is at least 0.90 and the same species led the visual crop at 0.50 or higher. These are experimental cutoffs. The whole frame cannot clear a photo or veto a clear bird. A genus alone cannot clear it either.
+
+The report records the qualifying box in `clear_region` and the queue decision in `needs_review`. A cleared photo has empty `review_reasons`. The previous aggregate remains in `diagnostics`. Per-region details, label differences and surprise filters remain available on cleared photos.
+
+### Portable place lookup
+
+The Rust CLI resolves a name without loading models. Example for macOS or Linux, using a writable cache directory. Omit --online for offline use.
+
+    birdpipe --resolve-place "Queensland, AU" --area-only --place-cache "$HOME/.cache/birdpipe" --online
+    birdpipe --resolve-place "Queensland, AU" --place-cache "$HOME/.cache/birdpipe" --online
+
+The first command prints the selected area. The second prints a file path for --occurrences. ISO country codes take precedence over abbreviations. First-level regions use the global [GBIF administrative index](https://api.gbif.org/v1/geocode/gadm/search?gadmLevel=1&limit=1). Unmatched names use [Photon](https://github.com/komoot/photon) and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data. These areas are approximate rectangles covering the feature extent and at least about 25 km in each direction from its center. Qualify names with a parent region or country when ambiguous. A new empty cache forces fresh resolution and observation counts. Cache the index, query mapping and counts together for offline use.
+
+The macOS workflow builds binaries and tests the engine without model downloads. Model execution on macOS remains unverified.
+
+### Desktop batches
+
+Run birdpipe --batch /path/to/run/000001 against a fresh numbered directory containing job.json. This optional protocol supports external callers. For ordinary command-line use, pass image paths or a manifest directly. This entry point needs no shell scripts or Java. The engine launches its own worker client using the installed binary path. It ignores launcher values in older jobs. The model and runtime layout defaults to assets/models, assets/birds, assets and the platform ONNX Runtime library beside the executable. A trusted birdpipe.json beside the executable can override models, bundle, detector_dir, runtime, library_dirs (an array), cache and cuda_cache. Relative paths start at the executable directory. Use a user-writable cache.
+
+A minimal job for a rendered input looks like this.
+
+~~~json
+{"mode":"lightroom","backend":"cpu","photos":[{"id":"frame-1","file":"/absolute/path/photo.jpg","metadata":{}}]}
+~~~
+
+For embedded mode supply original instead of file. Set trial to true for CSV evaluation and optional post-inference reference labels. Paired trials also set compare to true and use matching numbered folders under embedded and lightroom. Run embedded first. Render failures carry an error string. The engine writes processed.txt after report and summary completion. Use a fresh folder to retry a failed job. Never share job files, cached labels or report photos without checking their metadata.

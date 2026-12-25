@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; connect-src 'none'">
+<title>Birdpipe · Photo review</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e2b;--green:#006f5a;--line:#dbe1da;--soft:#64756f;--mint:#e1f3ea;--paper:#f5f6f1;--amber:#914411}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.45 "Segoe UI",sans-serif}
+button,select,a{font:inherit;color:inherit;cursor:pointer}
+button,select{background:white;border:1px solid var(--line);border-radius:7px;padding:7px 11px}
+button:hover,a:hover{color:var(--green);background:#eff7f0}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #e8ad46}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}
+header,.line,.brand,.controls{display:flex;align-items:center;gap:10px}
+header{height:66px;background:#102e2a;color:#fff;padding:0 24px;justify-content:space-between}
+.brand{font-weight:700;letter-spacing:2px;font-size:17px}
+.brand span{font-weight:400;letter-spacing:0;font-size:14px;color:#c7ded4;border-left:1px solid #53766e;padding-left:16px;margin-left:6px}
+header a{color:#d2ede1;text-decoration:none;padding:6px;border-radius:4px}
+main{display:grid;grid-template-columns:224px minmax(0,1fr) clamp(335px,29vw,455px);height:calc(100dvh - 66px)}
+aside,article,section{overflow:auto;min-width:0}
+aside,article{background:white;padding:18px;border-right:1px solid var(--line)}
+article{border-left:1px solid var(--line);padding:22px}
+section{padding:22px;display:flex;flex-direction:column;gap:15px}
+h1,h2,h3,p{margin:0}h1{font-size:20px;letter-spacing:-.4px}h2{font-size:24px;line-height:1.2;letter-spacing:-.5px}h3{font-size:14px}
+small,.muted{color:var(--soft);font-size:12px}
+.kicker{font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--green)}
+.line{justify-content:space-between;flex-wrap:wrap}
+.controls{flex-wrap:wrap;gap:6px}
+#surprises{border-left:3px solid var(--amber);background:#fff5e5;padding:10px 12px;margin-bottom:16px}
+#surprises .kicker{color:var(--amber)}
+#surprises button{display:block;width:100%;text-align:left;margin:6px 0;font-size:13px}
+#surprises small{display:block}
+#verdict{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fff;margin-bottom:16px}
+#verdict strong{display:block;font-size:19px;margin:3px 0}
+#verdict button{font-size:12px;margin:6px 5px 0 0}
+#verdict .subject{display:block;width:100%;text-align:left;white-space:normal}
+#verdict .subject strong{font-size:16px}
+#verdict .extra{color:var(--soft);font-size:13px;margin:4px 0}
+#prior{background:var(--mint);border-radius:8px;padding:10px 12px;margin:10px 0;overflow-wrap:anywhere}
+#prior.different{background:#fff1df}
+#prior.different .kicker{color:var(--amber)}
+#prior small{display:block;margin-top:3px}
+#filter{margin:10px 0;width:100%}
+#rail{display:flex;flex-direction:column;gap:4px}
+.thumb{border:1px solid transparent;display:flex;align-items:center;width:100%;text-align:left;padding:7px;gap:9px;min-width:0}
+.thumb img{width:55px;height:48px;object-fit:cover;border-radius:4px;background:var(--line)}
+.thumb[aria-current=true]{border-color:#95c7b5;background:var(--mint);color:var(--ink)}
+.thumb span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600;font-size:12px}
+.thumb small{white-space:normal;overflow-wrap:anywhere;display:block;font-weight:400;margin-top:3px}
+.warn{color:var(--amber)}
+#stage{background:#152c28;min-height:250px;flex:1;position:relative;overflow:hidden;border-radius:10px}
+#photo{position:absolute}
+#photo img{width:100%;height:100%;display:block}
+#boxes{position:absolute;inset:0}
+.box{padding:0;position:absolute;border:1.5px solid #76ffcb;border-radius:0;background:#17d78b0c;box-shadow:0 0 0 1px #0005}
+.box b{position:absolute;top:-1px;left:-1px;transform:translateY(-100%);font-size:11px;line-height:18px;min-width:19px;color:#0f362d;background:#76ffcb}
+.box.near b{transform:none}
+.box.active,.box:hover{border-color:#ffce6b;background:#ffca5820;z-index:2}
+.box.active b,.box:hover b{background:#ffce6b}
+.box canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#strip button{font-size:12px;padding:5px 9px}
+#strip{max-height:90px;overflow:auto;flex-shrink:0}
+#frameName{overflow-wrap:anywhere}
+#burst{padding:14px 16px;background:var(--mint);border-radius:9px;border-left:4px solid var(--green)}
+#burst p{margin:4px 0 8px}
+#burst button{font-size:12px;padding:4px 8px}
+#chips{display:flex;flex-wrap:wrap;gap:5px;margin:12px 0}
+.chip{background:#fff0d9;color:#823d11;font-weight:600;padding:4px 8px;border-radius:5px;font-size:12px}
+#lead{margin:8px 0 4px;overflow-wrap:anywhere}
+#switch{padding:15px 0 12px;border-top:1px solid var(--line)}
+#switch select{flex:1;max-width:100%;min-width:125px;font-size:13px}
+#rank{margin-top:8px}
+#inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:6px 0}
+#inputs button{padding:4px;font-size:12px}
+#inputs img{width:100%;display:block;border-radius:4px;margin-bottom:4px}
+#inputs button:only-child{grid-column:span 2;max-width:224px}
+#inputPanel{margin-bottom:16px}
+#inputPanel a{color:var(--green);font-size:12px}
+#source{line-height:1.55}
+.choice{padding:10px 0;border-bottom:1px solid #eef0ea}
+.choice .line{flex-wrap:nowrap;align-items:baseline}
+.choice strong{font-size:14px;overflow-wrap:anywhere}
+.score{font-variant-numeric:tabular-nums;font-weight:600}
+.bar{margin-top:6px;height:4px;border-radius:2px;background:#ecf0ea;overflow:hidden}
+.bar div{background:#76b59e;height:100%}.choice:first-child .bar div{background:var(--green)}
+.local{font-size:12px;color:var(--green);margin-top:3px}
+details{border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:600}details p{font-size:13px;margin:7px 0}
+#notes{margin:14px 0}
+#details{margin-top:10px}
+[hidden]{display:none!important}
+@media(max-width:1050px){main{grid-template-columns:minmax(0,1fr) 345px;grid-template-rows:auto minmax(0,1fr)}aside{grid-column:1/-1;display:flex;align-items:center;padding:8px 15px;gap:12px}#rail{flex-direction:row;overflow-x:auto}#filter{max-width:135px}.thumb{min-width:185px}section{padding:15px}aside .kicker{display:none}}
+@media(max-width:750px){main{display:block;height:auto}header{padding:0 14px}.brand span{display:none}#stage{flex:none;height:48vh}article{padding:18px}aside{position:sticky;top:0;z-index:5}#filter{width:110px}.thumb{min-width:65px}.thumb span{display:none}}
+</style></head>
+<body>
+<header><div class="brand"><svg width="35" height="32" viewBox="0 0 42 36" aria-hidden="true"><path fill="#8adebe" d="M1 4L20 14L33 9L41 12L33 14L24 25L7 31L15 21Z"/><path fill="#fff" d="M5 5L20 14L26 12L21 18Z"/><circle cx="32" cy="12" r="1" fill="#16342c"/></svg>Birdpipe<span>Photo review</span></div><div class="controls"><span id="counter"></span><a href="results.json" download>Save JSON ↓</a></div></header>
+<main>
+<aside><div class="kicker">Photographs</div><select id="filter" aria-label="Filter photos"></select><div id="rail"></div></aside>
+<section>
+<div class="line"><div><h1 id="frameName"></h1><p id="meta" class="muted"></p></div><div class="controls"><button id="prev" aria-label="Previous photo">←</button><button id="next" aria-label="Next photo">→</button></div></div>
+<div id="stage"><div id="photo"><img id="image" alt="Original photograph"><div id="boxes"></div></div></div>
+<div class="line"><div class="controls"><button id="toggle">Regions</button><button id="zoom">View crop</button></div><a id="open" target="_blank" rel="noopener">Open original ↗</a></div>
+<div id="strip" class="controls"></div>
+<div id="burst" hidden></div>
+<p class="muted">Region numbers refer to detections. Check for missed birds and split subjects.</p>
+</section>
+<article>
+<div id="verdict" hidden></div><div id="surprises" hidden></div>
+<div class="line"><div id="scope" class="kicker"></div><small id="confidence"></small></div>
+<h2 id="lead"></h2><i class="muted" id="scientific"></i>
+<p id="source" class="muted"></p><div id="prior" hidden></div><div id="chips"></div>
+<div id="switch" class="controls"><select id="variant" aria-label="Evidence image"></select><select id="weight" aria-label="Ranking"></select></div>
+<div id="inputPanel" hidden><div class="line"><span class="kicker">Model input · 224 × 224</span><a id="openInput" target="_blank" rel="noopener">Open PNG ↗</a></div><div id="inputs"></div><p id="inputNote" class="muted"></p></div>
+<div class="line"><h3>Top alternatives</h3><small>Model score</small></div>
+<div id="rank"></div>
+<p class="muted" id="notes">Scores express relative support among model labels. They are not calibrated identification probabilities.</p>
+<div id="details"></div>
+</article></main>
+<script type="application/json" id="references">{}</script>
+<script type="application/json" id="data">__REPORT_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), report=JSON.parse($("data").textContent), photos=report.results;
+const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const btn=(text,action,cls)=>{const b=node("button",text,cls);b.onclick=action;return b};
+// Optional, host-supplied historical labels. Never part of model inputs.
+const references=JSON.parse($("references").textContent);
+const prior=p=>Object.hasOwn(references,p.photo_id)?references[p.photo_id]:null;
+const unresolved=p=>p.verdict?.method==="unresolved"||p.verdict?.primary?.rank==="genus";
+const different=p=>!unresolved(p)&&prior(p)?.labels && !(prior(p).verdict_any_agrees??prior(p).verdict_agrees??(prior(p).status==="match"));
+function unexpected(){
+ const panel=$("surprises");
+ panel.hidden=!p.surprises?.length;panel.replaceChildren();
+ if(panel.hidden)return;
+ panel.append(node("div","Unusual for this place or month","kicker"));
+ for(const a of p.surprises){
+  const button=btn((a.region?"Region "+a.region:"Frame")+" · "+label(a),()=>{
+   select(p.regions.find(x=>x.id===a.region)||null);
+   $("weight").value=a.visual_leader?"1":"2";ranking();
+  });
+  button.append(node("small","Visual "+score(a.visual_score)+" · "+human(a.kind)+" · "+a.month_reports.toLocaleString()+" this month / "+a.annual_reports.toLocaleString()+" across all months"));
+  button.append(node("small",(a.strong_crop?"Strong crop and mask · ":"")+(a.visual_leader?(a.weighted_leader?"Both rankings":"Visual lead only"):"Weighted lead only")));
+  panel.append(button);
+ }
+ panel.append(node("small","Requires a recorded species and a matching weighted identification. Minimum visual score 0.80. Region alerts also require detection at 0.80 or above. Records pool all years. Check the image, taxonomy and local coverage before sharing a possible rarity."));
+}
+function verdict(){
+ const v=p.verdict, panel=$("verdict");
+ panel.replaceChildren();panel.hidden=!v;
+ if(!v)return;
+ panel.append(node("div","Photo verdict · "+human(v.method),"kicker"));
+ if(!v.regions.length){
+  panel.append(node("strong",v.primary?label(v.primary):unresolved(p)?"Bird · species unresolved":"Likely non-bird"));
+  if(v.primary)panel.append(node("i",v.primary.scientific,"muted"));
+ }
+ for(const id of v.regions){
+  const r=p.regions.find(x=>x.id===id), t=r.suggestion;
+  const button=btn("",()=>select(r),"subject");
+  button.dataset.region=id;
+  button.append(node("strong",label(t)+(t.rank==="genus"?" · species unresolved":"")),node("i",t.scientific),node("div","Region "+id+(t.score!=null?" · "+(r.weighted?"Weighted crop ":"Crop ")+pct(t.score):"")));
+  if(r.recovered)button.append(node("div","Weak detection supported by crop views"+(r.flags.includes("mask_disagreement")?" · mask disagrees":""),"warn"));
+  panel.append(button);
+ }
+ const subject=p.regions.find(x=>x.id===(v.primary_region??v.unresolved_regions?.[0]));
+ if(subject?.uncertainty){
+  panel.append(node("div","Candidates · "+subject.uncertainty.candidates.map(label).join(" / "),"extra"));
+  panel.append(node("div",subject.review_reasons.map(human).join(" · "),"warn"));
+ }
+ if(v.unlisted?.length)panel.append(node("div","No local entry this month · "+v.taxa.filter(t=>v.unlisted.includes(t.id)).map(label).join(", "),"warn"));
+ if(subject?.review_reasons.includes("mask_edge_contact"))panel.append(node("div","The mask reaches the box edge and may cut off part of the bird. The padded crop takes priority.","extra"));
+ if(p.needs_review===false)return;
+ for(const id of [...(v.unresolved_regions||[]),v.center_candidate].filter(Boolean)){
+  const r=p.regions.find(x=>x.id===id);
+  const title=id===v.center_candidate?"Check center":"Unresolved region";
+  panel.append(btn(title+" "+id,()=>select(r)));
+ }
+}
+function comparePrior(){
+ const ref=prior(p),panel=$("prior");
+ panel.hidden=!ref;panel.replaceChildren();
+ if(!ref)return;
+ panel.classList.toggle("different",!!different(p));
+ panel.append(node("div","Earlier label · "+ref.source,"kicker"),
+   node("strong",[ref.common,ref.labels].filter(Boolean).join(" · ")));
+ if(ref.labels){
+  if(unresolved(p))panel.append(node("small","Species comparison withheld"));
+  else if(ref.verdict_any_agrees&&!ref.verdict_agrees)panel.append(node("small","Another identified species agrees"));
+  else if(ref.verdict_agrees!=null)panel.append(node("small","Photo verdict "+(ref.verdict_agrees?"agrees":"differs")));
+  const frame=ref.status==="match"?"agrees":ref.status==="species-unresolved"?"unresolved":"differs";
+  const regions=!p.regions.length?"No regions":ref.region?"At least one region agrees":"No region agrees";
+  panel.append(node("small","Initial frame suggestion "+frame+" · "+regions));
+ }
+ panel.append(node("small","Unverified photo label · Individual birds may differ"));
+}
+const name=p=>p.file.split(/[\\/]/).pop(), label=s=>s.common||s.scientific;
+const pct=v=>(100*v).toFixed(1)+"%", score=v=>v<0.0001?"<0.0001":v.toFixed(4);
+const human=s=>s.replaceAll("_"," ");
+let list=photos,p,selected,zoom=false,boxes=true,variants;
+function options(id,values){$(id).replaceChildren(...values.map(([k,t])=>new Option(t,k)))}
+function line(parent,title,body,open=false){
+ const box=node("details");box.open=open;box.append(node("summary",title));
+ body.filter(Boolean).forEach(t=>box.append(node("p",t)));parent.append(box)
+}
+function filter(){
+ list=photos.filter(filters.find(([id])=>id===$("filter").value)[2]);
+ $("rail").replaceChildren(...list.map(x=>{
+  const b=btn("",()=>show(x),"thumb"),i=node("img"),title=node("span",name(x));
+  i.loading="lazy";i.alt="";i.src=x.report_image;
+  title.append(node("small",x.verdict?.method==="non_bird"||(!x.verdict&&x.non_bird?.rejected)?"Likely non-bird":unresolved(x)?"Species unresolved":x.verdict?.primary?label(x.verdict.primary):"Whole frame"));
+  if(x.verdict?.taxa.length>1)title.append(node("small","+ "+x.verdict.taxa.slice(1).map(label).join(", ")));
+  if(needsReview(x))title.append(node("small","Needs review","warn"));
+  if(x.surprises?.length)title.append(node("small","Surprise","warn"));
+
+  b.append(i,title);b.title=name(x);return b
+ }));show(list.includes(p)?p:list[0])
+}
+let allRegions=false;
+function show(frame){
+ allRegions=false;
+ p=frame;zoom=false;const k=list.indexOf(p);
+ $("counter").textContent=(k+1)+" / "+list.length;
+ $("prev").disabled=k===0;$("next").disabled=k===list.length-1;
+ Array.from($("rail").children).forEach((el,i)=>el.setAttribute("aria-current",i===k));
+ $("rail").children[k].scrollIntoView({block:"nearest",inline:"nearest"});
+ verdict();unexpected();comparePrior();$("frameName").textContent=[name(p),prior(p)?.filename].filter(Boolean).join(" · ");const m=p.metadata;
+ $("meta").textContent=[m.capture_time?m.capture_time.replace("T"," ")+(m.subsecond?"."+m.subsecond:""):"",p.width+" × "+p.height].filter(Boolean).join("  ·  ");
+ $("image").src=p.report_image;$("open").href=p.report_image;
+ const burst=$("burst");burst.hidden=!p.burst;burst.replaceChildren();
+ if(p.burst){
+  const b=p.burst;burst.append(node("div","Burst suggestion","kicker"),node("strong",label(b)),
+   node("p",b.support+" of "+b.photo_ids.length+" frames support this species · "+pct(b.vote_share)+" of vote weight · "+(b.span_ms/1000).toFixed(2)+" s"));
+  const links=node("div",null,"controls");
+  for(const id of b.photo_ids){
+   const other=photos.find(x=>x.photo_id===id);
+   const button=btn(name(other),()=>{if(!list.includes(other)){$("filter").value="all";filter()}show(other)});
+   button.title="Visual lead · "+label(other.suggestions[0]);button.setAttribute("aria-pressed",other===p);links.append(button)
+  }
+  burst.append(links)
+ }
+ select(p.regions.find(x=>x.id===p.verdict?.primary_region)||null)
+}
+function layout(){
+ if(!p)return;
+ const area=zoom&&selected?selected.crop:[0,0,p.width,p.height], [l,t,r,b]=area;
+ const w=$("stage").clientWidth,h=$("stage").clientHeight,scale=Math.min(w/(r-l),h/(b-t));
+ Object.assign($("photo").style,{width:p.width*scale+"px",height:p.height*scale+"px",left:(w-(r+l)*scale)/2+"px",top:(h-(b+t)*scale)/2+"px"});
+ $("photo").style.clipPath=zoom?"inset("+[t*scale,(p.width-r)*scale,(p.height-b)*scale,l*scale].map(v=>v+"px").join(" ")+")":"none";
+ $("boxes").hidden=!boxes;$("toggle").setAttribute("aria-pressed",boxes);$("toggle").disabled=!p.regions.length;
+ $("zoom").disabled=!selected;$("zoom").textContent=zoom?"Fit photo":"View crop"
+}
+function select(region){
+ for(const b of $("verdict").querySelectorAll(".subject"))b.setAttribute("aria-pressed",Number(b.dataset.region)===region?.id);
+ selected=region;if(!region)zoom=false;
+ $("strip").replaceChildren();$("boxes").replaceChildren();
+ const visible=x=>!p.verdict?.regions.length||p.verdict.regions.includes(x.id);
+ const extra=p.regions.filter(x=>!visible(x)).length;
+ if(region&&!visible(region))allRegions=true;
+ for(const x of [null,...p.regions]){
+  if(x&&!allRegions&&!visible(x))continue;
+  const choose=()=>select(x),title=x?"Region "+x.id+(x.id===p.verdict?.center_candidate?" · tentative center":""):"Whole frame";
+  const b=btn(title,choose);b.setAttribute("aria-pressed",x===selected);$("strip").append(b);
+  if(!x)continue;
+  const [l,t,r,d]=x.box,box=btn("",choose,"box"+(x===selected?" active":"")+(t/p.height<0.08?" near":""));
+  box.setAttribute("aria-label",title+" · "+(x.flags.includes("suspected_fragment")?"Suspected fragment":x.suggestion?label(x.suggestion):x.uncertainty?"Species unresolved":"Likely non-bird"));
+  Object.assign(box.style,{left:pct(l/p.width),top:pct(t/p.height),width:pct((r-l)/p.width),height:pct((d-t)/p.height)});
+  if(x===selected&&x.mask_28x28){
+   const c=node("canvas");c.width=c.height=28;const ctx=c.getContext("2d"),im=ctx.createImageData(28,28);
+   x.mask_28x28.forEach((v,i)=>im.data.set([255,205,80,v*0.42],i*4));ctx.putImageData(im,0,0);box.append(c)
+  }
+  box.append(node("b",x.id));$("boxes").append(box)
+ }
+ if(extra)$("strip").append(btn(allRegions?"Verdict only":"Show "+extra+" other region"+(extra===1?"":"s"),()=>{
+  allRegions=!allRegions;
+  select(!allRegions&&region&&!visible(region)?p.regions.find(x=>x.id===p.verdict.primary_region):region);
+ }));
+ layout();
+ const x=region||p;
+ document.querySelector("article").scrollTop=0;
+ $("scope").textContent=region?"Region "+x.id:"Whole frame";
+ $("confidence").textContent=region?"Detector "+score(x.detection_score):p.photo_fallback?"Photo fallback":"";
+ $("strip").hidden=!p.regions.length;
+ const flags=[...(region?x.review_reasons:(p.frame_review_reasons??p.review_reasons))];if(region&&p.burst&&x.suggestion?.id!==p.burst.id)flags.push("burst_disagreement");
+ $("chips").replaceChildren(...flags.map(f=>node("span",human(f),"chip")));
+ variants=region?[["Padded crop",x.original,x.weighted,"crop"],["Soft mask",x.masked,x.masked_weighted,"mask"],["Shadow lift",x.shadow,x.shadow_weighted,"shadow"],["Wider context",x.context?.suggestions,x.context?.weighted,"context"]].filter(v=>v[1]):[["Whole frame",p.suggestions,p.weighted,"frame"]];
+ const inputs=$("inputs");inputs.replaceChildren();
+ variants.forEach(([title,,,key],i)=>{
+  if(!x.views?.[key])return;
+  const b=btn("",()=>{$("variant").value=i;ranking()}),image=node("img");
+  image.src=x.views[key];image.alt=title;b.dataset.key=key;
+  b.append(image,node("span",title));inputs.append(b)
+ });
+ $("inputPanel").hidden=!inputs.children.length;
+ options("variant",variants.map((v,i)=>[i,v[0]]));options("weight",x.weighted?[["2","Weighted"],["1","Visual only"]]:[["1","Visual only"]]);ranking();
+ const details=$("details"),o=p.occurrence;details.replaceChildren();
+ line(details,"Location and season",[o.place?"Manual place · "+o.place:null,human(o.status)+(o.source?" · "+o.source:""),o.revision,
+ p.metadata.month?"Month "+p.metadata.month:null,
+ o.place&&x.weighted&&!x.non_bird?.rejected?"Visual leader: "+label((region?x.original:x.suggestions)[0])+" · Weighted leader: "+label(x.weighted[0]):null,
+ o.coverage?"Monthly record share · 0.125× to 6×. Missing names retain support. "+o.coverage.month_total.toLocaleString()+" records this month across years.":o.place?"Monthly observation counts give a boost of up to 4×. They do not measure sighting probability.":null,
+ o.checklists?o.checklists+" complete checklists within "+o.radius_km+" km of "+o.site.join(", "):null,
+ o.checklists?"Frequency is the share of complete checklists reporting a species. Missing names get no boost.":o.factor?"Listed species receive a 2× multiplier. This list contains no reporting frequencies.":null],o.status==="available");
+ if(p.burst)line(details,"Burst evidence",["Minimum scene similarity "+p.burst.min_scene_cosine.toFixed(3)+" · crop "+p.burst.min_subject_cosine.toFixed(3),...p.burst.votes.map(v=>{const f=photos.find(q=>q.photo_id===v.photo_id);return name(f)+" · "+label(f.suggestions[0])+" · "+score(v.score)})]);
+ if(x.non_bird?.rejected)line(details,"Non-bird evidence",[label(x.non_bird)+" · "+x.non_bird.group,"Visual margin "+x.non_bird.margin.toFixed(2)+" over the strongest bird before location weighting. Review this candidate manually."]);
+ if(region)line(details,"Detection evidence",["Box "+x.box.join(", "),"Crop "+x.crop.join(", "),"Tile "+x.tile.join(", "),"Shadow gamma "+x.shadow_gamma.toFixed(2)]);
+ line(details,"Photo and model details",[p.photo_id,p.metadata.latitude!=null?"GPS "+p.metadata.latitude+", "+p.metadata.longitude:null,p.manifest_overrides.length?"Manifest fields · "+p.manifest_overrides.join(", "):null,report.backend+" · "+(report.detector||"Whole image"),"BioCLIP "+report.model_revision,"Taxonomy "+report.taxonomy_revision,report.detector_sha256])
+}
+function ranking(){
+ const choice=variants[+$("variant").value],ranking=choice[+$("weight").value];$("rank").replaceChildren();
+ const item=selected||p, key=choice[3];
+ if(item.views?.[key]){
+  $("openInput").href=item.views[key];
+  for(const b of $("inputs").children)b.setAttribute("aria-pressed",b.dataset.key===key);
+  $("inputNote").textContent=key==="mask"?"Soft mask keeps 35% of the background texture.":item.suggestion?.rank==="genus"&&!selected?"Select Region 1 to compare the crop and soft mask.":"Select an input to see its ranking."
+ }
+ if(item.non_bird?.rejected){
+  $("lead").textContent=!selected&&p.verdict?.primary?"Frame rejected":"Likely non-bird";
+  $("scientific").textContent=label(item.non_bird)+" · "+item.non_bird.scientific;
+  $("source").textContent=!selected&&p.verdict?.primary?"The photo verdict uses the detected bird.":"Bird suggestion withheld";
+  $("variant").disabled=false;$("weight").disabled=true;
+  return
+ }
+ $("variant").disabled=false;$("weight").disabled=false;
+ const lead=ranking[0];
+ if(selected&&p.verdict&&!p.verdict.regions.includes(item.id)&&!p.verdict.unresolved_regions?.includes(item.id)){
+  $("lead").textContent=item.flags.includes("suspected_fragment")?"Suspected fragment":"Tentative detection";
+  $("scientific").textContent="Excluded from photo verdict";
+  $("source").textContent="Diagnostic ranking only";
+ }else if(item.uncertainty||item.suggestion?.rank==="genus"){
+  $("lead").textContent=item.suggestion?label(item.suggestion):"Bird";
+  $("scientific").textContent=(item.suggestion?item.suggestion.scientific+" · ":"")+"Species unresolved";
+  $("source").textContent=choice[0]+" · "+$("weight").selectedOptions[0].text+" lead · "+label(lead);
+ }else{
+ $("lead").textContent=label(lead);$("scientific").textContent=lead.scientific;
+ $("source").textContent=choice[0]+" · "+$("weight").selectedOptions[0].text;
+ if(lead.id!==(selected||p).suggestion.id)$("source").textContent+=" · Initial suggestion was "+label((selected||p).suggestion);
+ }
+ ranking.forEach((s,i)=>{
+  const div=node("div",null,"choice"),head=node("div",null,"line"),bar=node("div",null,"bar"),fill=node("div");
+  head.append(node("strong",(i+1)+". "+label(s)),node("span",score(s.score),"score"));fill.style.width=pct(s.score);bar.append(fill);
+  div.append(head,node("i",s.scientific,"muted"),bar);
+  const a=s.occurrence;
+  if(a)div.append(node("p",(a.frequency!=null?pct(a.frequency)+" · "+a.reports+" / "+p.occurrence.checklists+" checklists":a.reports!=null?a.reports+" observation records":"Listed locally")+" · "+a.factor.toFixed(2)+"×", "local"));
+  else if(p.weighted)div.append(node("p","No entry this month · "+(p.occurrence.coverage?.missing_factor??1)+"×","muted"));
+  $("rank").append(div)
+ })
+}
+const needsReview=x=>x.needs_review??!!x.review_reasons.length;
+const filters=[
+ ["all","All photos",()=>true],["review","Needs review",needsReview],["clear","Clear ID",x=>x.needs_review===false],
+ ["surprises","All surprises",x=>x.surprises?.length],
+ ["strong","Strong crop surprises",x=>x.surprises?.some(a=>a.strong_crop)],
+ ...["geographic","seasonal"].map(k=>[k,k==="geographic"?"Geographic":"Seasonal",x=>x.surprises?.some(a=>a.kind===k)]),
+ ["unresolved","Species unresolved",unresolved],["different","Label differences",different],["multiple","Multiple species",x=>x.verdict?.taxa.filter(t=>t.rank==="species").length>1],["diagnostics","All diagnostics",x=>(x.diagnostics??x.review_reasons).length],["burst","Bursts",x=>x.burst]];
+options("filter",filters.map(([k,t,f])=>[k,t,photos.filter(f).length]).filter(a=>a[2]).map(([k,t,n])=>[k,t+" ("+n+")"]));
+$("filter").onchange=filter;$("variant").onchange=ranking;$("weight").onchange=ranking;
+$("prev").onclick=()=>show(list[list.indexOf(p)-1]);$("next").onclick=()=>show(list[list.indexOf(p)+1]);
+$("toggle").onclick=()=>{boxes=!boxes;layout()};$("zoom").onclick=()=>{zoom=!zoom;layout()};
+document.onkeydown=e=>{if(e.target.tagName==="SELECT")return;if(e.key==="ArrowLeft")$("prev").click();if(e.key==="ArrowRight")$("next").click()};
+new ResizeObserver(layout).observe($("stage"));filter();
+const link=new URLSearchParams(location.hash.slice(1));
+if(link.has("review")&&photos.some(needsReview)){$("filter").value="review";filter()}
+if(link.has("photo")&&photos[+link.get("photo")]){
+ show(photos[+link.get("photo")]);
+ const r=p.regions.find(x=>x.id===+link.get("region"));
+ if(r){select(r);const v=variants.findIndex(x=>x[3]===link.get("view"));if(v>=0){$("variant").value=v;ranking()}}
+}
+</script></body></html>

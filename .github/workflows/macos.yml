@@ -1,0 +1,20 @@
+name: macOS engine
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked --bins
+      - run: cargo test --locked --bin birdpipe
+      - run: target/debug/birdpipe --resolve-place JP --place-cache "$RUNNER_TEMP/places" --area-only
+      - name: Run a desktop batch with an unavailable original
+        run: |
+          batch="$RUNNER_TEMP/Lightroom smoke/000001"
+          mkdir -p "$batch"
+          echo '{"mode":"embedded","backend":"cpu","trial":true,"photos":[{"id":"one","error":"Offline"}]}' > "$batch/job.json"
+          target/debug/birdpipe --batch "$batch"
+          test "$(cat "$batch/processed.txt")" = 0
+          grep -q preview-error "$batch/../evaluation.csv"

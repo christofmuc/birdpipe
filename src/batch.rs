@@ -1,0 +1,348 @@
+//! Host-independent Lightroom job processing. The only program we launch is
+//! this executable. A job cannot supply a launcher, library path or command.
+mod evaluation;
+mod summary;
+#[cfg(test)]
+mod tests;
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    fs::{self, File},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Instant,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Job {
+    mode: String,
+    backend: String,
+    photos: Vec<Value>,
+    #[serde(default)]
+    trial: bool,
+    #[serde(default)]
+    compare: bool,
+    #[serde(default)]
+    canceled: bool,
+    #[serde(default)]
+    online: bool,
+    place: Option<String>,
+    keyword_root: Option<String>,
+    started: Option<String>,
+    render_seconds: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Install {
+    models: Option<PathBuf>,
+    bundle: Option<PathBuf>,
+    detector_dir: Option<PathBuf>,
+    runtime: Option<PathBuf>,
+    library_dirs: Vec<PathBuf>,
+    cache: Option<PathBuf>,
+    cuda_cache: Option<PathBuf>,
+}
+fn cache_dir() -> Result<PathBuf> {
+    if cfg!(windows) {
+        return Ok(
+            PathBuf::from(env::var_os("LOCALAPPDATA").context("Missing LOCALAPPDATA")?)
+                .join("Birdpipe"),
+        );
+    }
+    let home = PathBuf::from(env::var_os("HOME").context("Missing HOME")?);
+    Ok(home.join(if cfg!(target_os = "macos") {
+        "Library/Caches/Birdpipe"
+    } else {
+        ".cache/birdpipe"
+    }))
+}
+fn engine(dir: &Path, job: &Job) -> Result<()> {
+    let exe = env::current_exe()?;
+    let base = exe.parent().unwrap();
+    let config = base.join("birdpipe.json");
+    let install: Install = if config.try_exists()? {
+        serde_json::from_slice(&fs::read(config)?)
+            .context("Reading birdpipe.json beside the executable")?
+    } else {
+        Install::default()
+    };
+    let cache = match install.cache {
+        Some(p) => base.join(p),
+        None => cache_dir()?,
+    };
+    let assets = base.join("assets");
+    let mut cmd = Command::new(&exe);
+    let runtime = install
+        .runtime
+        .map(|p| base.join(p))
+        .or_else(|| env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
+        .unwrap_or_else(|| {
+            base.join(format!(
+                "{}onnxruntime{}",
+                env::consts::DLL_PREFIX,
+                env::consts::DLL_SUFFIX
+            ))
+        });
+    let mut dirs: Vec<_> = install.library_dirs.iter().map(|p| base.join(p)).collect();
+    if let Some(parent) = runtime.parent() {
+        dirs.push(parent.into())
+    }
+    dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+    cmd.env("PATH", env::join_paths(dirs)?)
+        .env("ORT_DYLIB_PATH", runtime)
+        .arg("--models")
+        .arg(
+            install
+                .models
+                .map_or_else(|| assets.join("models"), |p| base.join(p)),
+        )
+        .arg("--bundle")
+        .arg(
+            install
+                .bundle
+                .map_or_else(|| assets.join("birds"), |p| base.join(p)),
+        )
+        .arg("--detector-dir")
+        .arg(
+            install
+                .detector_dir
+                .map_or_else(|| assets.clone(), |p| base.join(p)),
+        )
+        .args([
+            "--backend",
+            &job.backend,
+            "--detector",
+            "mask",
+            "--recovery-threshold",
+            "0.15",
+        ])
+        .arg("--manifest")
+        .arg(dir.join("manifest.json"))
+        .arg("--report")
+        .arg(dir.join("report"))
+        .arg("--worker-dir")
+        .arg(cache.join("Workers"));
+    if job.backend != "cpu" {
+        let cuda = install
+            .cuda_cache
+            .map_or_else(|| cache.join("cuda-cache"), |p| base.join(p));
+        fs::create_dir_all(&cuda)?;
+        cmd.env("CUDA_CACHE_PATH", cuda)
+            .env("CUDA_CACHE_MAXSIZE", "1073741824");
+    }
+    if let Some(term) = &job.place {
+        let mut roots = vec![cache.join("Places")];
+        if cfg!(windows) {
+            roots.push(cache.join("../BIDPIPE/Places"));
+        }
+        roots.push(base.join("Places"));
+        match crate::place::counts(term, &roots, job.online) {
+            Ok(path) => {
+                fs::write(
+                    dir.join("place-source.txt"),
+                    path.to_string_lossy().as_bytes(),
+                )?;
+                fs::copy(path, dir.join("place.json"))?;
+                cmd.arg("--occurrences").arg(dir.join("place.json"));
+            }
+            Err(err) => fs::write(
+                dir.join("place-warning.txt"),
+                format!("Visual only. {err:#}"),
+            )?,
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let status = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(File::create(dir.join("engine.log"))?)
+        .status()?;
+    ensure!(status.success(), "Engine failed ({status}). See engine.log");
+    Ok(())
+}
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn read(path: &Path) -> Result<Value> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+fn save(path: &Path, v: &Value) -> Result<()> {
+    fs::write(path, serde_json::to_vec_pretty(v)?)?;
+    Ok(())
+}
+fn manifest(dir: &Path, name: &str, items: &[Value]) -> Result<PathBuf> {
+    let path = dir.join(name);
+    save(&path, &json!({"version":1,"photos":items}))?;
+    Ok(path)
+}
+// Explicit allowlist prevents catalog labels from leaking into inference.
+fn inputs(job: &Job, field: &str) -> Vec<Value> {
+    job.photos
+        .iter()
+        .filter(|p| !text(&p[field]).is_empty())
+        .map(|p| {
+            json!({
+            "id":p["id"],"file":p[field],"stream":p["stream"],
+            "metadata":p.get("metadata").cloned().unwrap_or_else(||json!({}))
+            })
+        })
+        .collect()
+}
+fn extract(dir: &Path, job: &mut Job) -> Result<()> {
+    let sources = inputs(job, "original");
+    let previews = dir.join("previews");
+    let mut rows = HashMap::new();
+    if !sources.is_empty() {
+        let path = manifest(dir, "sources.json", &sources)?;
+        let result =
+            crate::preview::extract(previews.clone(), crate::input::entries(Some(&path), &[])?);
+        if let Err(e) = result {
+            fs::write(dir.join("extract.log"), format!("{e:#}"))?;
+            if !previews.join("extraction.json").exists() || previews.join("manifest.json").exists()
+            {
+                return Err(e);
+            }
+        }
+        for r in list(&read(&previews.join("extraction.json"))?) {
+            rows.insert(text(&r["id"]).to_owned(), r.clone());
+        }
+    }
+    for p in &mut job.photos {
+        let row = rows.remove(text(&p["id"])).unwrap_or_default();
+        p["extraction_ms"] = row["extraction_ms"].clone();
+        if let Some(file) = row["file"].as_str() {
+            p["file"] = json!(previews.join(file));
+            p["metadata"] = row["metadata"].clone();
+        } else if p["error"].is_null() {
+            p["error"] = json!(
+                row["error"]
+                    .as_str()
+                    .unwrap_or("No original path available")
+            )
+        }
+    }
+    Ok(())
+}
+
+pub fn run(dir: &Path) -> Result<()> {
+    let result = process(dir);
+    if let Err(e) = &result {
+        let _ = fs::write(dir.join("runner.log"), format!("{e:#}"));
+    }
+    result
+}
+fn process(dir: &Path) -> Result<()> {
+    let dir = std::path::absolute(dir)?;
+    let name = dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("Expected numbered batch")?;
+    ensure!(
+        name.bytes().all(|b| b.is_ascii_digit()),
+        "Expected numbered batch"
+    );
+    let mut job: Job =
+        serde_json::from_slice(&fs::read(dir.join("job.json"))?).context("Reading job.json")?;
+    ensure!(
+        !job.canceled && !job.photos.is_empty(),
+        "Canceled or empty job"
+    );
+    ensure!(
+        matches!(job.mode.as_str(), "embedded" | "lightroom")
+            && matches!(job.backend.as_str(), "cuda16" | "cuda" | "cpu"),
+        "Unknown mode or backend"
+    );
+    ensure!(
+        !job.compare || (job.trial && dir.parent().unwrap().ends_with(&job.mode)),
+        "Invalid paired trial"
+    );
+    let embedded = job.mode == "embedded";
+    let mut ids = HashSet::new();
+    for p in &job.photos {
+        let id = text(&p["id"]);
+        ensure!(
+            !id.is_empty() && ids.insert(id),
+            "Missing or duplicate photo ID"
+        );
+        ensure!(
+            !embedded || p["file"].is_null(),
+            "Embedded inputs must use original"
+        );
+    }
+    let _lock =
+        File::create_new(dir.join("batch.started")).context("Use a fresh batch directory")?;
+    if embedded {
+        extract(&dir, &mut job)?
+    }
+    if !embedded {
+        for photo in &mut job.photos {
+            if !Path::new(text(&photo["file"])).is_file() {
+                photo["file"] = Value::Null;
+                if photo["error"].is_null() {
+                    photo["error"] = json!("Lightroom render missing");
+                }
+            }
+        }
+    }
+    let mut photos = inputs(&job, "file");
+    let start = Instant::now();
+    let mut report = json!({"results":[]});
+    if !photos.is_empty() {
+        manifest(&dir, "manifest.json", &photos)?;
+        engine(&dir, &job)?;
+        report = read(&dir.join("report/results.json"))?;
+        let results = list(&report["results"]);
+        ensure!(
+            report["version"] == 1 && results.len() == photos.len(),
+            "Incomplete report"
+        );
+        for (photo, r) in photos.iter_mut().zip(results) {
+            let image = Path::new(text(&r["report_image"]));
+            ensure!(
+                photo["id"] == r["photo_id"]
+                    && image.starts_with("photos")
+                    && image
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    && dir.join("report").join(image).is_file(),
+                "Missing or mismatched report photo"
+            );
+            photo["file"] = json!(Path::new("report").join(image));
+        }
+        manifest(&dir, "manifest.json", &photos)?;
+        if embedded {
+            fs::remove_file(dir.join("previews/manifest.json"))?;
+            for p in &job.photos {
+                if let Some(path) = p["file"].as_str() {
+                    fs::remove_file(path)?;
+                }
+            }
+        }
+        if job.place.is_some()
+            && !dir.join("place-warning.txt").exists()
+            && !results
+                .iter()
+                .any(|r| r["occurrence"]["status"] == "available")
+        {
+            fs::write(
+                dir.join("place-warning.txt"),
+                "Visual only. No matching monthly data for these photos.",
+            )?;
+        }
+    }
+    summary::finish(&dir, &job, &report, start.elapsed().as_secs_f64())?;
+    fs::write(dir.join("processed.txt"), photos.len().to_string())?;
+    Ok(())
+}
