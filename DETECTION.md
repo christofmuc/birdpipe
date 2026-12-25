@@ -29,32 +29,26 @@ Both checkpoints are torchvision ResNet-50 FPN V2 COCO_V1 weights. The [exporter
 
 [Torchvision code](https://github.com/pytorch/vision/blob/main/LICENSE) uses BSD-3-Clause. [Torchvision's weight notice](https://docs.pytorch.org/vision/stable/models.html) distinguishes the training data and model terms. Redistribution rights for these trained weights remain unverified. No checkpoints or graphs are included in Git.
 
-## CUDA acceleration with the same detector
+## Runtime and detector compatibility
 
-Run the following once after exporting the original graphs. The converter needs ONNX 1.24.0 and accepts only the pinned Mask R-CNN and Faster R-CNN files. It checks both the source and converted hashes and validates the graph before writing a separate file.
+Use [ONNX Runtime 1.32.0](SETUP.md#onnx-runtime-1320) with the original opset 17 detector on every backend. Choose `mask.onnx` for Mask R-CNN or `faster.onnx` for Faster R-CNN. Birdpipe verifies the original graph hash even when legacy converted files remain in the same folder. Reports record the loaded `onnxruntime_version` and `detector_sha256`.
 
-~~~powershell
-python tools/optimize_detector.py mask assets
-python tools/optimize_detector.py faster assets
-~~~
-
-CUDA backends prefer mask-cuda.onnx and faster-cuda.onnx when present. CPU backends always use the original graphs. To compare with the original CUDA path, point --detector-dir at a folder containing just the original detector. A present but invalid graph fails verification. The JSON detector_sha256 field identifies the graph actually executed.
-
-Profiling with ONNX Runtime 1.22.0 showed CPU execution of RoiAlign for the opset 17 exports. These graphs explicitly use [the backward-compatible output_half_pixel convention](https://onnx.ai/onnx/operators/onnx__RoiAlign.html). The converter expresses it using RoiAlign v10 in opset 15, with unchanged weights, sampling and geometry. This selects the existing [CUDA kernel](https://github.com/microsoft/onnxruntime/blob/v1.22.0/docs/OperatorKernels.md) and avoids the expensive CPU pooling step. A single intra-op thread handles the remaining host work in that session. The original graph retains its default thread pool.
+Earlier releases converted the graph to opset 15 because ONNX Runtime 1.22.0 executed the original RoiAlign nodes on the CPU. The [1.32.0 CUDA kernels](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/OperatorKernels.md) support the original operator. In a separate profile of three passes over a single Mask R-CNN tile, all 24 original RoiAlign calls ran on CUDA with 1.32.0. All 24 ran on the CPU with 1.22.0. The converter and its one-thread session override have been retired.
 
 A CPU worker filters each window one row at a time and hands the input to the inference thread in scan order. It can prepare one more tile while the current tile runs. The detector never queues a full image's worth of tensors. Each results.json row has detector_stats with windows, preparation_ms and inference_ms. These times overlap. Use timing_ms.detection for elapsed time.
 
 ### Local comparison
 
-Replaying 16 Namibia NEFs (6016 by 4016) with Mask R-CNN, cuda16, the same offline place cache, thresholds 0.50 and 0.15 and 960-pixel tiles on an RTX 5090 gave the following results. This measures a particular machine and batch.
+Fifty camera JPEGs from Zion National Park, 1,258 windows, 960-pixel tiles, FP32 Mask R-CNN and FP16 BioCLIP on a Windows RTX 5090. Each process used the same saved regional counts and thresholds of 0.50 and 0.15. Wall time includes startup and report generation. The original 1.22.0 run was measured once. Other rows are medians of three runs.
 
-| Stage | Original | Optimized |
-|---|---:|---:|
-| Detection, 880 windows | 157.81 s | 24.57 s |
-| Classification and rendering | 7.20 s | 6.93 s |
-| Engine including startup and report | 180.48 s | 42.99 s |
+| Runtime | Graph | Detection | Wall time | Wall range |
+| --- | --- | ---: | ---: | ---: |
+| 1.22.0 | Original | 200.20 s | 214.37 s | Single run |
+| 1.22.0 | Legacy conversion | 40.00 s | 54.03 s | 51.67 to 57.94 s |
+| 1.32.0 | Original | 37.08 s | 51.42 s | 48.29 to 52.49 s |
+| 1.32.0 | Legacy conversion | 35.49 s | 50.18 s | 47.57 to 50.83 s |
 
-All 34 retained boxes, padded crops and primary region suggestions matched. All 16 frame suggestions, flags and bursts matched. Floating-point results can differ between CPU and GPU kernels. The largest detector score change was 0.000046 or less. Of 26,656 mask samples, 103 changed by one gray level. One region swapped the first two closely scored species in both masked rankings. Its primary identification was unchanged.
+Both 1.32.0 paths had identical boxes, mask samples and rankings on this set. Compared with the legacy 1.22.0 conversion, the original 1.32.0 graph preserved all 50 verdicts, the same 13 photos queued for review and all 97 boxes. Of 76,048 mask samples, 92 changed by one gray level. Five masked crops had different lower-ranked suggestions. This measures consistency on one photo set.
 
 Compare the same ordered manifest and occurrence data with the following command. It prints mask and score differences, calls out changed alternate leaders and fails for changed primary decisions or geometry.
 

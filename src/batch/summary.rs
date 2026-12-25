@@ -226,7 +226,7 @@ pub(super) fn finish(dir: &Path, job: &Job, report: &Value, elapsed: f64) -> Res
         "extraction_ms":extraction,"render_seconds":job.render_seconds,"engine_seconds":elapsed,
         "needs_review":needs,"unresolved":unresolved,"rejected":rejected,"non_bird_vectors":report["non_bird_vectors_sha256"],
         "worker_pid":report["worker_pid"],"worker_reused":report["worker_reused"],"startup_ms":report["startup_ms"],
-        "backend":report["backend"],"model":report["model_revision"],"taxonomy":report["taxonomy_revision"],"detector":report["detector_sha256"],
+        "onnxruntime_version":report["onnxruntime_version"],"backend":report["backend"],"model":report["model_revision"],"taxonomy":report["taxonomy_revision"],"detector":report["detector_sha256"],
         "labeled":labeled,"unusual_photos":rows.iter().filter(|r|!text(&r["surprise_types"]).is_empty()).count(),
         "strong_surprises":count("strong_surprise"),"verdict_matched":matches,"verdict_labeled":comparable,
         "region_matched":count("any_region_match"),"matched":rows.iter().filter(|r|r["status"]=="match").count(),

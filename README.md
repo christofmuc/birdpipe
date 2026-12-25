@@ -34,7 +34,7 @@ cargo run --locked --release -- --extract-previews previews photo.NEF
 
 ## Identify your first bird
 
-**Birdpipe is currently a source release.** You need the native ONNX Runtime library, the BioCLIP 2.5 Huge encoder and a matching species bundle. These large assets are separate from the source code. The optional region detector also needs its own model files.
+**Birdpipe is currently a source release.** You need the native [ONNX Runtime 1.32.0 library](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0), the BioCLIP 2.5 Huge encoder and a matching species bundle. These large assets are separate from the source code. The optional region detector also needs its own model files.
 
 1. Follow the [runtime and model setup guide](SETUP.md). A prepared species bundle lets you run inference without Python. Building the bundle from scratch currently requires Python and a CUDA GPU with BF16 support.
 2. Set `ORT_DYLIB_PATH` to the absolute path of the ONNX Runtime library. Put the encoder in `assets/models` and the species bundle in `assets/birds`.
@@ -52,7 +52,7 @@ cargo run --locked --release -- --detector mask --recovery-threshold 0.15 --repo
 
 Open **`reports/day-one/index.html`** in a browser. Select a subject to inspect its crop and rankings. The same directory contains `results.json` for scripts. Use a fresh report directory for each run.
 
-For a batch of extracted previews, replace the image arguments with `--manifest previews/manifest.json`. On supported NVIDIA systems, add `--backend cuda` or `--backend cuda16` with the corresponding encoder and [CUDA detector graphs](DETECTION.md#cuda-acceleration-with-the-same-detector).
+For a batch of extracted previews, replace the image arguments with `--manifest previews/manifest.json`. On supported NVIDIA systems, add `--backend cuda` or `--backend cuda16` with the corresponding encoder. [CPU and CUDA use the same detector files](DETECTION.md#runtime-and-detector-compatibility).
 
 ## Add a place hint
 

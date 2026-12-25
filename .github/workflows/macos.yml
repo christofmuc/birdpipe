@@ -9,6 +9,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo build --locked --bins
       - run: cargo test --locked --bin birdpipe
+      - name: Load the pinned Apple silicon ONNX Runtime without models
+        run: |
+          archive=onnxruntime-osx-arm64-1.32.0.tgz
+          curl --fail --location --retry 3 "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          export ORT_DYLIB_PATH="$RUNNER_TEMP/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib"
+          cargo test --locked --bin birdpipe -- --ignored --exact review::verifies_native_runtime
       - run: target/debug/birdpipe --resolve-place JP --place-cache "$RUNNER_TEMP/places" --area-only
       - name: Run a desktop batch with an unavailable original
         run: |

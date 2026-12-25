@@ -20,16 +20,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn cuda_graph(self) -> (&'static str, &'static str) {
+    pub fn filename(self) -> &'static str {
         match self {
-            Self::Faster => (
-                "faster-cuda.onnx",
-                "3167ca658fa4b9415f8d7c0fe5afafcd23cb01f66ab5ff991ea429f6b84f7205",
-            ),
-            Self::Mask => (
-                "mask-cuda.onnx",
-                "b75a1a4b05ce0496aaeb899be84d8d73e80624426dcab18aac53fabe448fbe92",
-            ),
+            Self::Faster => "faster.onnx",
+            Self::Mask => "mask.onnx",
         }
     }
 
@@ -282,21 +276,11 @@ impl Detector {
             recovery.is_none_or(|v| (0.05..threshold).contains(&v)),
             "Recovery threshold must be at least 0.05 and below --threshold"
         );
-        let path = dir.join(match kind {
-            Kind::Faster => "faster.onnx",
-            Kind::Mask => "mask.onnx",
-        });
-        let (file, cuda_hash) = kind.cuda_graph();
-        let cuda_path = dir.join(file);
-        let optimized = backend != Backend::Cpu && cuda_path.try_exists()?;
-        let (path, hash) = if optimized {
-            (cuda_path, cuda_hash)
-        } else {
-            (path, kind.hash())
-        };
+        let path = dir.join(kind.filename());
+        let hash = kind.hash();
         verify(&path, hash)?;
         Ok(Self {
-            model: session(&path, backend, optimized)?,
+            model: session(&path, backend)?,
             hash,
             threshold,
             side,
@@ -486,6 +470,29 @@ fn select(mut hits: Vec<Hit>, threshold: f32) -> Vec<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backends_verify_the_same_original_detector_even_with_a_legacy_file() {
+        let dir = std::env::temp_dir().join(format!("birdpipe-detectors-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for (kind, stem) in [(Kind::Mask, "mask"), (Kind::Faster, "faster")] {
+            let legacy = dir.join(format!("{stem}-cuda.onnx"));
+            let original = dir.join(format!("{stem}.onnx"));
+            std::fs::write(&legacy, b"legacy").unwrap();
+            std::fs::write(&original, b"invalid original").unwrap();
+            for backend in [Backend::Cpu, Backend::Cuda, Backend::Cuda16] {
+                let err = Detector::load(&dir, kind, backend, 0.5, 960, None)
+                    .err()
+                    .unwrap();
+                assert_eq!(
+                    err.to_string(),
+                    format!("SHA-256 mismatch for {}", original.display())
+                );
+            }
+            std::fs::remove_file(legacy).unwrap();
+            std::fs::remove_file(original).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn recovery_never_adds_a_weak_candidate_to_a_confident_scene() {
         let hit = |score| Hit {

@@ -57,11 +57,6 @@ fn directory(args: &Args) -> Result<PathBuf> {
     } else {
         "fp32"
     });
-    let detector = if args.detector == Some(crate::detect::Kind::Mask) {
-        "mask"
-    } else {
-        "faster"
-    };
     for path in [
         env::current_exe()?,
         PathBuf::from(env::var_os("ORT_DYLIB_PATH").context("Missing ORT_DYLIB_PATH")?),
@@ -71,8 +66,7 @@ fn directory(args: &Args) -> Result<PathBuf> {
         args.bundle.join("vectors.f32"),
         args.bundle.join("nonbirds/bundle.json"),
         args.bundle.join("nonbirds/vectors.f32"),
-        args.detector_dir.join(format!("{detector}.onnx")),
-        args.detector_dir.join(format!("{detector}-cuda.onnx")),
+        args.detector_dir.join(args.detector.unwrap().filename()),
     ] {
         hash.update(format!("{:?}", std::path::absolute(&path)?));
         if path.try_exists()? {

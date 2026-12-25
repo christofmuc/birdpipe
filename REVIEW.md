@@ -104,7 +104,7 @@ For both the previous and first frame, minimum BioCLIP cosine similarities are 0
 
 ## Output contract v1
 
-The root has integer `version` 1, `backend`, `model_revision`, `taxonomy_revision` and ordered `results`. Detector mode adds `detector`, `detector_sha256`, threshold and tiling parameters. Consumers should check the version and tolerate new optional fields.
+The root has integer `version` 1, `backend`, `onnxruntime_version`, `model_revision`, `taxonomy_revision` and ordered `results`. Detector mode adds `detector`, `detector_sha256`, threshold and tiling parameters. Consumers should check the version and tolerate new optional fields.
 
 | Field per photo | Meaning |
 | --- | --- |
@@ -178,7 +178,7 @@ The macOS workflow builds binaries and tests the engine without model downloads.
 
 ### Desktop batches
 
-Run birdpipe --batch /path/to/run/000001 against a fresh numbered directory containing job.json. This optional protocol supports external callers. For ordinary command-line use, pass image paths or a manifest directly. This entry point needs no shell scripts or Java. The engine launches its own worker client using the installed binary path. It ignores launcher values in older jobs. The model and runtime layout defaults to assets/models, assets/birds, assets and the platform ONNX Runtime library beside the executable. A trusted birdpipe.json beside the executable can override models, bundle, detector_dir, runtime, library_dirs (an array), cache and cuda_cache. Relative paths start at the executable directory. Use a user-writable cache.
+Run birdpipe --batch /path/to/run/000001 against a fresh numbered directory containing job.json. This optional protocol supports external callers. For ordinary command-line use, pass image paths or a manifest directly. This entry point needs no shell scripts or Java. The engine launches its own worker client using the installed binary path. It ignores launcher values in older jobs. The model layout defaults to assets/models, assets/birds and assets beside the executable. For [ONNX Runtime 1.32.0](SETUP.md#onnx-runtime-1320), batch jobs check the configured runtime path first, then ORT_DYLIB_PATH, then assets/onnxruntime/1.32.0/lib beside the executable, then the executable directory itself. Development trials record the loaded version in batches.csv. A trusted birdpipe.json beside the executable can override models, bundle, detector_dir, runtime, library_dirs (an array), cache and cuda_cache. Relative paths start at the executable directory. Use a user-writable cache.
 
 A minimal job for a rendered input looks like this.
 

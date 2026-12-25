@@ -4,12 +4,24 @@
 
 Use 64-bit Rust 1.91 or later. Run `cargo test --locked --release` for model-free tests and `cargo build --locked --release` for the CLI.
 
-Install the [native ONNX Runtime 1.22.0 release](https://github.com/microsoft/onnxruntime/releases/tag/v1.22.0) for your platform. Set ORT_DYLIB_PATH to the absolute path of the shared library. For NVIDIA use the GPU distribution with its provider libraries together and CUDA 12 and cuDNN 9 libraries on PATH. Only Windows x64 has been exercised here. Python is unnecessary for inference.
+### ONNX Runtime 1.32.0
 
-With a prepared species bundle and the encoder files below, run from the project directory in PowerShell.
+Install the native shared library from [Microsoft's 1.32.0 release](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0). Birdpipe loads it dynamically. The Rust `ort` crate version is independent of the native release. Building Birdpipe does not download the runtime. Inference runs without Python.
+
+| Target | Microsoft archive | Set `ORT_DYLIB_PATH` to the absolute path of |
+| --- | --- | --- |
+| Windows x64, CPU | [Windows CPU](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip) | `lib/onnxruntime.dll` |
+| Windows x64, NVIDIA CUDA 12 | [Windows GPU](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-gpu_cuda12-1.32.0.zip) | `lib/onnxruntime.dll` |
+| Apple silicon, CPU | [macOS arm64](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz) | `lib/libonnxruntime.dylib` |
+
+Keep the runtime and provider libraries together from the same package. For the tested Windows GPU build, put CUDA 12 and cuDNN 9 libraries on PATH. CPU and CUDA inference have been tested on Windows x64. macOS inference still needs validation.
+
+**Upgrading an existing installation.** Extract the archive to a fresh directory, point `ORT_DYLIB_PATH` or the [desktop batch configuration](REVIEW.md#desktop-batches) at the new library, and start a new process. Verify `onnxruntime_version` in the report. Keep your existing BioCLIP encoder, species bundle and original `mask.onnx` or `faster.onnx`. Older converted detector files are ignored. If you only have converted files, [export the original detector](DETECTION.md#prepare-detector-assets-once). See the [runtime comparison](DETECTION.md#runtime-and-detector-compatibility).
+
+With the library path set, run `cargo test --locked --release --bin birdpipe -- --ignored --exact review::verifies_native_runtime` to check the native release without downloading models. With the species bundle and encoder installed, run from the project directory in PowerShell.
 
 ```powershell
-$env:ORT_DYLIB_PATH = 'C:\opt\onnxruntime\lib\onnxruntime.dll'
+$env:ORT_DYLIB_PATH = 'C:\opt\onnxruntime-win-x64-gpu_cuda12-1.32.0\lib\onnxruntime.dll'
 .\target\release\birdpipe.exe --backend cuda16 photo.jpg another.png
 .\target\release\birdpipe.exe --backend cpu photo.jpg
 ```
@@ -62,7 +74,7 @@ python tools/compare.py reports/reference.json reports/cuda.json reports/cuda16.
 
 The comparison checks all five ordered IDs for each filename and reports maximum absolute embedding error. Startup includes model verification, bundle validation and session creation. Decode includes orientation. Preprocessing includes FP16 casting where needed. Warm inference averages ten batches after three untimed runs including the separately measured first inference. It includes host transfers and excludes ranking. The original Python ONNX benchmark kept tensors on the GPU.
 
-## Windows validation
+## Historical Windows validation with ONNX Runtime 1.22.0
 
 Windows x64, RTX 5090, Core i9-9900K, ONNX Runtime 1.22.0, release build. All three backends reproduced the five ordered PyTorch IDs for every original image. The test covered flock.png, photo-1.png through photo-5.png and two-birds.png. This measures implementation agreement only. Regenerating the 10,785 label vectors from scratch matched the cached tensor export byte for byte (SHA-256 `8b87ffd5508d73a487127f02eba14478f85be61735da1b4b6288a4c0551a36d8`, scale 98.86447143554688).
 
@@ -89,7 +101,7 @@ A background Birdpipe process loads and verifies models once. Clients submit pat
 
 The detector prepares tiles concurrently with inference. It also starts the next photo while the previous one is classified and rendered. The two stages exchange one photo at a time, keeping at most two decoded photos in flight. Results remain in manifest order. Stage times overlap. Measure elapsed time per batch for throughput, and inspect `worker_pid`, `worker_reused` and `startup_ms` in results.json. Startup includes input preparation even when the models are warm.
 
-On an RTX 5090 with CUDA16 and Mask R-CNN, seven replays of the same 16 embedded JPEGs (55 windows each) through the Windows runner took 38.63 seconds cold and 26.13 seconds on average across the six warm batches. The earlier one-shot implementation measured 42.99 seconds. These are engine wall times excluding preview extraction. All seven replays matched the previous 34 regions, masks, rankings and review decisions. The repeated files exercise worker reuse and memory stability. Throughput on a new selection depends on dimensions and the number of detected birds.
+In a historical test on an RTX 5090 with CUDA16 and Mask R-CNN, seven replays of the same 16 embedded JPEGs (55 windows each) through the Windows runner took 38.63 seconds cold and 26.13 seconds on average across the six warm batches. The earlier one-shot implementation measured 42.99 seconds. These are engine wall times excluding preview extraction. All seven replays matched the previous 34 regions, masks, rankings and review decisions. The repeated files exercise worker reuse and memory stability. Throughput on a new selection depends on dimensions and the number of detected birds.
 
 ## Non-bird rejection
 

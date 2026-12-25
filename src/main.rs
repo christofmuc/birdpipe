@@ -32,6 +32,7 @@ use std::{
     time::Instant,
 };
 
+const RUNTIME_RELEASE: &str = "1.32.0";
 const REVISION: &str = "5280f05d0c7f5d048a9fe8a20cd3546efb1c9624";
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq)]
@@ -153,11 +154,8 @@ fn ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.
 }
 
-fn session(graph: &Path, backend: Backend, gpu_detector: bool) -> Result<Session> {
+fn session(graph: &Path, backend: Backend) -> Result<Session> {
     let mut builder = Session::builder()?;
-    if gpu_detector {
-        builder = builder.with_intra_threads(1)?;
-    }
     if backend != Backend::Cpu {
         builder = builder.with_execution_providers([CUDAExecutionProvider::default()
             .with_conv_algorithm_search(CuDNNConvAlgorithmSearch::Heuristic)
@@ -228,8 +226,9 @@ fn run(args: Args, cache: &mut Option<Engine>) -> Result<()> {
         );
     }
     let half = args.backend == Backend::Cuda16;
-    let runtime = std::env::var("ORT_DYLIB_PATH")
-        .context("Set ORT_DYLIB_PATH to the ONNX Runtime 1.22 shared library")?;
+    let runtime = std::env::var("ORT_DYLIB_PATH").with_context(|| {
+        format!("Set ORT_DYLIB_PATH to the ONNX Runtime {RUNTIME_RELEASE} shared library")
+    })?;
     ensure!(
         Path::new(&runtime).is_absolute() && Path::new(&runtime).is_file(),
         "ORT_DYLIB_PATH must point to an existing absolute library path"
@@ -240,7 +239,7 @@ fn run(args: Args, cache: &mut Option<Engine>) -> Result<()> {
             let graph = model(&args.models, half)?;
             *cache = Some(Engine {
                 bundle: Bundle::load(&args.bundle).context("Reading species bundle")?,
-                encoder: session(&graph, args.backend, false)?,
+                encoder: session(&graph, args.backend)?,
                 detector: detect::Detector::load(
                     &args.detector_dir,
                     kind,
@@ -261,7 +260,7 @@ fn run(args: Args, cache: &mut Option<Engine>) -> Result<()> {
     let verify_ms = ms(verification);
     let bundle = Bundle::load(&args.bundle).context("Reading species bundle")?;
     let load = Instant::now();
-    let mut session = session(&graph, args.backend, false)?;
+    let mut session = session(&graph, args.backend)?;
     let session_ms = ms(load);
     let startup_ms = ms(start);
     if let Some(dir) = &args.report {

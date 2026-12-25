@@ -110,6 +110,7 @@ dependencies = [
  "image",
  "isocountry",
  "kamadak-exif",
+ "libloading",
  "ort",
  "roxmltree",
  "serde",

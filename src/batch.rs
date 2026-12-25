@@ -82,11 +82,21 @@ fn engine(dir: &Path, job: &Job) -> Result<()> {
         .map(|p| base.join(p))
         .or_else(|| env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
         .unwrap_or_else(|| {
-            base.join(format!(
+            let library = format!(
                 "{}onnxruntime{}",
                 env::consts::DLL_PREFIX,
                 env::consts::DLL_SUFFIX
-            ))
+            );
+            let bundled = assets
+                .join("onnxruntime")
+                .join(crate::RUNTIME_RELEASE)
+                .join("lib")
+                .join(&library);
+            if bundled.is_file() {
+                bundled
+            } else {
+                base.join(library)
+            }
         });
     let mut dirs: Vec<_> = install.library_dirs.iter().map(|p| base.join(p)).collect();
     if let Some(parent) = runtime.parent() {

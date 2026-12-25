@@ -445,6 +445,33 @@ fn write_report(dir: &Path, report: &mut Value, photos: &[Photo]) -> Result<()> 
     Ok(())
 }
 
+// Called after inference, while ort still holds the configured library.
+// The Rust crate's API version and the native runtime release can differ.
+fn runtime_version() -> Result<String> {
+    let path = std::env::var_os("ORT_DYLIB_PATH").context("Missing ORT_DYLIB_PATH")?;
+    // SAFETY: this is the same trusted library loaded for the current sessions.
+    // OrtGetApiBase uses the stable C ABI. Copy the version string while the
+    // library handle is alive. Neither pointer is owned by the caller.
+    unsafe {
+        let lib = libloading::Library::new(path)?;
+        let get_base = lib.get::<unsafe extern "system" fn() -> *const ort::sys::OrtApiBase>(
+            b"OrtGetApiBase\0",
+        )?;
+        let base = get_base().as_ref().context("Missing ONNX Runtime API")?;
+        let version = (base.GetVersionString)();
+        ensure!(!version.is_null(), "Missing ONNX Runtime version");
+        Ok(std::ffi::CStr::from_ptr(version).to_str()?.to_owned())
+    }
+}
+
+#[test]
+#[ignore = "requires ORT_DYLIB_PATH pointing to the pinned native release"]
+fn verifies_native_runtime() -> Result<()> {
+    let _builder = ort::session::Session::builder()?;
+    assert_eq!(runtime_version()?, crate::RUNTIME_RELEASE);
+    Ok(())
+}
+
 pub fn finish(
     args: &Args,
     photos: &[Photo],
@@ -452,6 +479,7 @@ pub fn finish(
     mut report: Value,
 ) -> Result<()> {
     report["version"] = json!(1);
+    report["onnxruntime_version"] = json!(runtime_version()?);
     let rows = report["results"].as_array_mut().unwrap();
     ensure!(
         rows.len() == photos.len() && features.len() == photos.len(),
