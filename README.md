@@ -32,7 +32,21 @@ If you have a Nikon NEF, you can already extract its embedded JPEG and a replaya
 cargo run --locked --release -- --extract-previews previews photo.NEF
 ```
 
-## Identify your first bird
+## Analyze a folder
+
+After [one-time setup](SETUP.md#standalone-setup), put the release binary on your PATH or use its full path. The standalone command runs locally and opens the HTML report.
+
+```sh
+birdpipe analyze ./photos
+birdpipe analyze ./photos --recursive --output ./results --place "Utah" --online
+birdpipe analyze photo.NEF photo.jpg --offline --no-open
+```
+
+Birdpipe reads JPEGs, PNGs and Nikon NEF previews. It uses Mask R-CNN and checks for non-birds. The default batch size is 50. For larger shoots, open the combined index and follow a link to each interactive report. Place lookup uses cached monthly data unless you pass `--online`. The online lookup can disclose the place query to external services. Photos stay local.
+
+The [asset installer](SETUP.md#standalone-setup) downloads the encoder. The detector and text bundles still need local preparation or import. See the [redistribution review](DISTRIBUTION.md).
+
+## Low-level classifier and report commands
 
 **Birdpipe is currently a source release.** You need the native [ONNX Runtime 1.32.0 library](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0), the BioCLIP 2.5 Huge encoder and a matching species bundle. These large assets are separate from the source code. The optional region detector also needs its own model files.
 

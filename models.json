@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "models/fp16/encoder.onnx",
+      "size": 1264624022,
+      "sha256": "625c3da5c799663552064b8815e048de46214ce01f39243f082fba46d9c43f19",
+      "url": "https://huggingface.co/christofmuc/bioclip-2.5-vith14-onnx/resolve/5280f05d0c7f5d048a9fe8a20cd3546efb1c9624/fp16/encoder.onnx"
+    },
+    {
+      "path": "models/fp32/encoder.onnx",
+      "size": 542289,
+      "sha256": "35d0a59a6f086bc0a4312ee2609de8138a69c9c6a3bdc1adaeb0cde5761425a1",
+      "url": "https://huggingface.co/christofmuc/bioclip-2.5-vith14-onnx/resolve/5280f05d0c7f5d048a9fe8a20cd3546efb1c9624/fp32/encoder.onnx"
+    },
+    {
+      "path": "models/fp32/encoder.weights",
+      "size": 2528307200,
+      "sha256": "37f31c872f1fb131450fe76d921f6e3f5fe33ad872b7d4572bd5ce4f153e5fde",
+      "url": "https://huggingface.co/christofmuc/bioclip-2.5-vith14-onnx/resolve/5280f05d0c7f5d048a9fe8a20cd3546efb1c9624/fp32/encoder.weights"
+    },
+    {
+      "path": "mask.onnx",
+      "size": 185675416,
+      "sha256": "37751b070f4127de10cd0fa86f55affa85fb81d7ae338e2f70310ba948e58169"
+    },
+    {
+      "path": "birds/bundle.json",
+      "size": 1030254,
+      "sha256": "e65fbc0b9abe3aebd1e4922736727d922a65df15a6098a77107b6abdca145fd8"
+    },
+    {
+      "path": "birds/vectors.f32",
+      "size": 44175360,
+      "sha256": "8b87ffd5508d73a487127f02eba14478f85be61735da1b4b6288a4c0551a36d8"
+    },
+    {
+      "path": "birds/nonbirds/bundle.json",
+      "size": 1425156,
+      "sha256": "c0baf966c064e7ed503e88126c42be6449458bf570319648af7bd8520e70a2ab"
+    },
+    {
+      "path": "birds/nonbirds/vectors.f32",
+      "size": 53051392,
+      "sha256": "915e0b94ad19f95d5ef451e2880b3d2cf6af19fb4cef7a814a83cdbc49bd2d15"
+    }
+  ]
+}

@@ -1,8 +1,10 @@
+mod analyze;
 mod batch;
 mod burst;
 mod crops;
 mod detect;
 mod input;
+mod models;
 mod overlay;
 mod place;
 mod preprocess;
@@ -42,9 +44,23 @@ enum Backend {
     Cuda16,
 }
 
+#[derive(Clone, clap::Subcommand)]
+enum Action {
+    /// Analyze photos or folders and open a local HTML report
+    Analyze(analyze::Options),
+    /// Install or verify the pinned model files
+    #[command(subcommand)]
+    Models(models::Action),
+    /// Check the runtime and verify model files
+    Doctor(models::Options),
+}
+
 #[derive(Clone, Parser)]
+#[command(subcommand_negates_reqs = true, args_conflicts_with_subcommands = true)]
 #[command(version, about = "Rank bird species locally with BioCLIP 2.5 Huge")]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Action>,
     /// Process a Lightroom batch directory containing job.json
     #[arg(long, conflicts_with_all=["images","manifest","resolve_place","worker_dir"])]
     batch: Option<PathBuf>,
@@ -130,24 +146,7 @@ fn verify(path: &Path, expected: &str) -> Result<()> {
 }
 
 fn model(root: &Path, half: bool) -> Result<PathBuf> {
-    let dir = root.join(if half { "fp16" } else { "fp32" });
-    let graph = dir.join("encoder.onnx");
-    if half {
-        verify(
-            &graph,
-            "625c3da5c799663552064b8815e048de46214ce01f39243f082fba46d9c43f19",
-        )?;
-    } else {
-        verify(
-            &graph,
-            "35d0a59a6f086bc0a4312ee2609de8138a69c9c6a3bdc1adaeb0cde5761425a1",
-        )?;
-        verify(
-            &dir.join("encoder.weights"),
-            "37f31c872f1fb131450fe76d921f6e3f5fe33ad872b7d4572bd5ce4f153e5fde",
-        )?;
-    }
-    Ok(graph)
+    models::encoder(root, if half { Backend::Cuda16 } else { Backend::Cpu })
 }
 
 fn ms(start: Instant) -> f64 {
@@ -190,6 +189,13 @@ fn encode(
 }
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(action) = args.command {
+        return match action {
+            Action::Analyze(opts) => analyze::run(opts),
+            Action::Models(action) => models::run(action),
+            Action::Doctor(opts) => models::doctor(opts),
+        };
+    }
     if let Some(dir) = args.batch {
         return batch::run(&dir);
     }

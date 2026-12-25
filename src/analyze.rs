@@ -1,0 +1,238 @@
+use crate::{Backend, batch, models};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::SystemTime,
+};
+
+#[derive(Clone, clap::Args)]
+pub struct Options {
+    /// JPEG, PNG or Nikon NEF files, or directories
+    #[arg(required = true)]
+    inputs: Vec<PathBuf>,
+    /// Include subdirectories
+    #[arg(short, long)]
+    recursive: bool,
+    /// New report directory (default birdpipe-<timestamp> in current directory)
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Use monthly occurrence counts for this place
+    #[arg(long)]
+    place: Option<String>,
+    /// Allow geocoding and GBIF lookups if the place isn't cached
+    #[arg(long, requires = "place", conflicts_with = "offline")]
+    online: bool,
+    /// Disable automatic encoder downloads and online place lookup
+    #[arg(long)]
+    offline: bool,
+    /// Leave the report closed
+    #[arg(long)]
+    no_open: bool,
+    /// Maximum photos per interactive report
+    #[arg(long,default_value_t=50,value_parser=clap::value_parser!(u32).range(1..))]
+    batch_size: u32,
+    #[command(flatten)]
+    models: models::Options,
+}
+
+fn extension(p: &Path) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+fn collect(p: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<()> {
+    if p.is_file() {
+        ensure!(
+            matches!(extension(p).as_str(), "jpg" | "jpeg" | "png" | "nef"),
+            "Unsupported photo {}",
+            p.display()
+        );
+        out.push(p.into());
+        return Ok(());
+    }
+    if p.join(".birdpipe").exists()
+        || (p.join("index.html").exists()
+            && (p.join("reports.html").exists() || p.join("results.json").exists()))
+    {
+        return Ok(());
+    }
+    for entry in fs::read_dir(p).with_context(|| format!("Reading {}", p.display()))? {
+        let entry = entry?;
+        let t = entry.file_type()?;
+        let child = entry.path();
+        if (recursive && t.is_dir() && !child.is_symlink())
+            || (t.is_file() && matches!(extension(&child).as_str(), "jpg" | "jpeg" | "png" | "nef"))
+        {
+            collect(&child, recursive, out)?;
+        }
+    }
+    Ok(())
+}
+fn photo(p: &Path, id: usize) -> Result<Value> {
+    let path = p.to_str().context("Non-UTF8 photo path")?;
+    let name = p
+        .file_name()
+        .and_then(|f| f.to_str())
+        .context("Missing filename")?;
+    let mut row =
+        json!({"id":format!("{id:06}-{name}"),"stream":p.parent().and_then(Path::to_str)});
+    if extension(p) == "nef" {
+        row["original"] = json!(path)
+    } else if let Err(e) = image::image_dimensions(p) {
+        eprintln!("Skipping {path}: {e}");
+        row["error"] = json!(format!("{path}: {e}"));
+    } else {
+        row["file"] = json!(path)
+    }
+    Ok(row)
+}
+
+pub fn run(opts: Options) -> Result<()> {
+    let mut files = Vec::new();
+    for p in &opts.inputs {
+        collect(&std::path::absolute(p)?, opts.recursive, &mut files)?;
+    }
+    files.sort();
+    files.dedup();
+    ensure!(!files.is_empty(), "No JPEG, PNG or NEF photos found");
+    let output = std::path::absolute(opts.output.unwrap_or_else(|| {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        format!("birdpipe-{}", now.as_millis()).into()
+    }))?;
+    ensure!(
+        !output.try_exists()?,
+        "Choose a new report directory. {} exists",
+        output.display()
+    );
+    let (layout, backend) = opts.models.resolve()?;
+    ensure!(
+        layout.runtime.is_absolute() && layout.runtime.is_file(),
+        "ONNX Runtime missing at {}. Set ORT_DYLIB_PATH or see SETUP.md",
+        layout.runtime.display()
+    );
+    models::prepare(&layout, backend, None, false, !opts.offline, false)?;
+    let backend = match backend {
+        Backend::Cpu => "cpu",
+        Backend::Cuda => "cuda",
+        Backend::Cuda16 => "cuda16",
+    };
+    fs::create_dir_all(output.parent().context("Invalid output path")?)?;
+    fs::create_dir(&output)?;
+    fs::write(output.join(".birdpipe"), "1")?;
+    let size = opts.batch_size as usize;
+    let batches = files.chunks(size);
+    let count = batches.len();
+    let mut done = 0usize;
+    for (i, batch) in batches.enumerate() {
+        let dir = output.join(format!("{:06}", i + 1));
+        fs::create_dir(&dir)?;
+        eprintln!("Batch {}/{count} ({} photos)", i + 1, batch.len());
+        let photos = batch
+            .iter()
+            .enumerate()
+            .map(|(j, p)| photo(p, i * size + j + 1))
+            .collect::<Result<Vec<_>>>()?;
+        let job = json!({"mode":"standalone","backend":backend,"place":opts.place,"online":opts.online,"photos":photos});
+        fs::write(dir.join("job.json"), serde_json::to_vec_pretty(&job)?)?;
+        batch::run_with(&dir, Some(&layout))
+            .with_context(|| format!("Processing {}", dir.display()))?;
+        if let Ok(w) = fs::read_to_string(dir.join("place-warning.txt")) {
+            eprintln!("{w}")
+        }
+        done += fs::read_to_string(dir.join("processed.txt"))?.parse::<usize>()?;
+        eprintln!("Analyzed {done} of {} photos", files.len());
+    }
+    let report = output.join(if count == 1 && done == files.len() {
+        "000001/report/index.html"
+    } else {
+        "index.html"
+    });
+    println!("{}", report.display());
+    if !opts.no_open {
+        let opener = if cfg!(windows) {
+            "explorer.exe"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        if let Err(e) = Command::new(opener).arg(&report).spawn() {
+            eprintln!("Could not open report: {e}")
+        }
+    }
+    ensure!(
+        done == files.len(),
+        "{} photos skipped. See the report for details",
+        files.len() - done
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    #[test]
+    fn command_lines() {
+        for args in [
+            "analyze folder --no-open",
+            "models install --encoder-only",
+            "models update --offline",
+            "doctor",
+            "--batch run",
+            "photo.jpg",
+        ] {
+            assert!(
+                crate::Args::try_parse_from(
+                    std::iter::once("birdpipe").chain(args.split_whitespace())
+                )
+                .is_ok(),
+                "{args}"
+            );
+        }
+        for args in [
+            "analyze",
+            "analyze x --batch-size 0",
+            "analyze x --place Utah --offline --online",
+        ] {
+            assert!(
+                crate::Args::try_parse_from(
+                    std::iter::once("birdpipe").chain(args.split_whitespace())
+                )
+                .is_err()
+            );
+        }
+    }
+    #[test]
+    fn mixed_scan_excludes_reports() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("birdpipe-scan-{}", std::process::id()));
+        fs::create_dir_all(root.join("sub"))?;
+        fs::create_dir_all(root.join("old"))?;
+        for p in [
+            "a.NEF",
+            "a.txt",
+            "sub/b.JpEg",
+            "old/.birdpipe",
+            "old/overlay.png",
+        ] {
+            fs::write(root.join(p), "")?;
+        }
+        let mut v = vec![];
+        collect(&root, false, &mut v)?;
+        assert_eq!(v, vec![root.join("a.NEF")]);
+        assert!(photo(&v[0], 1)?["original"].is_string());
+        v.clear();
+        collect(&root, true, &mut v)?;
+        v.sort();
+        assert_eq!(v, vec![root.join("a.NEF"), root.join("sub/b.JpEg")]);
+        assert!(photo(&v[1], 2)?["error"].is_string());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

@@ -4,6 +4,28 @@
 
 Use 64-bit Rust 1.91 or later. Run `cargo test --locked --release` for model-free tests and `cargo build --locked --release` for the CLI.
 
+### Standalone setup
+
+Build the release binary and use its full path or put it on PATH. Install [ONNX Runtime](#onnx-runtime-1320) and set `ORT_DYLIB_PATH`. The installer manages the models only.
+
+1. Prepare [the mask detector](DETECTION.md#prepare-detector-assets-once) and both text bundles using the instructions below, or copy a matching prepared set from your own machine. The source directory must contain `mask.onnx`, `birds/{bundle.json,vectors.f32}` and `birds/nonbirds/{bundle.json,vectors.f32}`. See [redistribution status](DISTRIBUTION.md).
+2. Import these assets, download the matching encoder, and check the installation.
+
+```sh
+birdpipe models install --from ./assets
+birdpipe doctor
+birdpipe analyze ./photos --recursive --output ./results
+```
+
+The installer uses the embedded [versioned manifest](models.json). Only the encoder currently has public URLs. Each file must match its pinned size and SHA-256, including local imports. Locally regenerated files can differ across toolchains. Use the low-level commands for custom bundles. The installer checks for missing local inputs before fetching large files. It stages each file next to its destination and publishes it only after verification. Rerun the same command after an interruption to resume when the server supports ranges.
+
+- `birdpipe models install --encoder-only --backend cpu` downloads just the FP32 graph and external weights (2.53 GB). CUDA also uses FP32. CUDA16 uses FP16 (1.26 GB). Set the same backend for analysis. Without a flag Birdpipe looks for Windows NVIDIA driver, CUDA, cuDNN and provider DLLs and selects CUDA16 when detected, CPU otherwise. Detection checks files, not GPU compatibility. Use `--backend cpu` if GPU initialization fails.
+- `birdpipe models status` hashes the selected files offline. `birdpipe doctor` also loads the runtime and checks its version. Neither runs inference.
+- `birdpipe models update --from ./assets` reconciles files to the pins in the installed binary. Upgrade Birdpipe to change pins. Add `--offline` to install or update exclusively from local files, including `models/fp16/encoder.onnx` or both `models/fp32/encoder.{onnx,weights}`.
+- New installations use `%LOCALAPPDATA%/Birdpipe/Models` on Windows, `~/Library/Caches/Birdpipe/Models` on macOS and `~/.cache/birdpipe/Models` on Linux. An adjacent [birdpipe.json](REVIEW.md#desktop-batches) can override paths. Pass `--model-dir PATH` on each command for a portable root overriding model paths. For prepared files in place, use `birdpipe analyze ./photos --model-dir ./assets`. The older low-level commands retain their existing defaults.
+- `analyze` fetches missing public files on first use unless given `--offline`. Place lookups are cache-only unless you specify `--place "Utah" --online`. Seasonal weighting requires a usable capture month. No photo is uploaded.
+- The report directory must be new. It defaults to `birdpipe-<timestamp>` in the current directory. Each numbered batch contains `report/index.html`, `report/results.json` and logs. The top-level index includes skipped files. Birdpipe opens the interactive report for a single complete batch, otherwise the index. Use `--no-open` for scripts and `--batch-size N` to change the default of 50. Bursts are evaluated within a batch. Keep reports private as they can contain source paths, coordinates and photos.
+
 ### ONNX Runtime 1.32.0
 
 Install the native shared library from [Microsoft's 1.32.0 release](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0). Birdpipe loads it dynamically. The Rust `ort` crate version is independent of the native release. Building Birdpipe does not download the runtime. Inference runs without Python.
@@ -30,7 +52,7 @@ Choose `cuda` for FP32 CUDA, `cuda16` for FP16 CUDA or `cpu` (default) for the F
 
 ## Encoder cache
 
-Download the desired variant separately. The CLI checks SHA-256 against the pinned [MIT-licensed ONNX export](https://huggingface.co/christofmuc/bioclip-2.5-vith14-onnx/tree/5280f05d0c7f5d048a9fe8a20cd3546efb1c9624) on every startup. FP32 requires both files together. These commands fetch both variants.
+For manual setup you can also download the desired variant separately. The CLI checks SHA-256 against the pinned [MIT-licensed ONNX export](https://huggingface.co/christofmuc/bioclip-2.5-vith14-onnx/tree/5280f05d0c7f5d048a9fe8a20cd3546efb1c9624) on every startup. FP32 requires both files together. These commands fetch both variants.
 
 ```powershell
 $base = 'https://huggingface.co/christofmuc/bioclip-2.5-vith14-onnx/resolve/5280f05d0c7f5d048a9fe8a20cd3546efb1c9624'

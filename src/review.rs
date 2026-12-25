@@ -449,7 +449,15 @@ fn write_report(dir: &Path, report: &mut Value, photos: &[Photo]) -> Result<()> 
 // The Rust crate's API version and the native runtime release can differ.
 fn runtime_version() -> Result<String> {
     let path = std::env::var_os("ORT_DYLIB_PATH").context("Missing ORT_DYLIB_PATH")?;
-    // SAFETY: this is the same trusted library loaded for the current sessions.
+    library_version(std::path::Path::new(&path))
+}
+
+pub(crate) fn library_version(path: &std::path::Path) -> Result<String> {
+    anyhow::ensure!(
+        path.is_absolute() && path.is_file(),
+        "Expected an absolute native library path"
+    );
+    // SAFETY: use only the trusted runtime from the installation configuration.
     // OrtGetApiBase uses the stable C ABI. Copy the version string while the
     // library handle is alive. Neither pointer is owned by the caller.
     unsafe {

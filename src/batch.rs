@@ -47,7 +47,7 @@ struct Install {
     cache: Option<PathBuf>,
     cuda_cache: Option<PathBuf>,
 }
-fn cache_dir() -> Result<PathBuf> {
+pub(crate) fn cache_dir() -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(
             PathBuf::from(env::var_os("LOCALAPPDATA").context("Missing LOCALAPPDATA")?)
@@ -61,68 +61,98 @@ fn cache_dir() -> Result<PathBuf> {
         ".cache/birdpipe"
     }))
 }
-fn engine(dir: &Path, job: &Job) -> Result<()> {
-    let exe = env::current_exe()?;
-    let base = exe.parent().unwrap();
-    let config = base.join("birdpipe.json");
-    let install: Install = if config.try_exists()? {
-        serde_json::from_slice(&fs::read(config)?)
-            .context("Reading birdpipe.json beside the executable")?
-    } else {
-        Install::default()
-    };
-    let cache = match install.cache {
-        Some(p) => base.join(p),
-        None => cache_dir()?,
-    };
-    let assets = base.join("assets");
-    let mut cmd = Command::new(&exe);
-    let runtime = install
-        .runtime
-        .map(|p| base.join(p))
-        .or_else(|| env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            let library = format!(
-                "{}onnxruntime{}",
-                env::consts::DLL_PREFIX,
-                env::consts::DLL_SUFFIX
-            );
-            let bundled = assets
-                .join("onnxruntime")
-                .join(crate::RUNTIME_RELEASE)
-                .join("lib")
-                .join(&library);
-            if bundled.is_file() {
-                bundled
-            } else {
-                base.join(library)
+pub(crate) struct Layout {
+    pub models: PathBuf,
+    pub bundle: PathBuf,
+    pub detector: PathBuf,
+    pub runtime: PathBuf,
+    pub cache: PathBuf,
+    pub libraries: Vec<PathBuf>,
+    cuda_cache: PathBuf,
+    base: PathBuf,
+}
+impl Layout {
+    pub fn load(root: Option<&Path>, standalone: bool) -> Result<Self> {
+        let exe = env::current_exe()?;
+        let base = exe.parent().unwrap();
+        let config = base.join("birdpipe.json");
+        let install: Install = if config.try_exists()? {
+            serde_json::from_slice(&fs::read(config)?)
+                .context("Reading birdpipe.json beside the executable")?
+        } else {
+            Install::default()
+        };
+        let cache = match install.cache {
+            Some(p) => base.join(p),
+            None => cache_dir()?,
+        };
+        let assets = base.join("assets");
+
+        let runtime = install
+            .runtime
+            .map(|p| base.join(p))
+            .or_else(|| env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
+            .unwrap_or_else(|| {
+                let library = format!(
+                    "{}onnxruntime{}",
+                    env::consts::DLL_PREFIX,
+                    env::consts::DLL_SUFFIX
+                );
+                let bundled = assets
+                    .join("onnxruntime")
+                    .join(crate::RUNTIME_RELEASE)
+                    .join("lib")
+                    .join(&library);
+                if bundled.is_file() {
+                    bundled
+                } else {
+                    base.join(library)
+                }
+            });
+        let mut libraries: Vec<_> = install.library_dirs.iter().map(|p| base.join(p)).collect();
+        if let Some(parent) = runtime.parent() {
+            libraries.push(parent.into())
+        }
+        libraries.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+        let cuda_cache = install
+            .cuda_cache
+            .map_or_else(|| cache.join("cuda-cache"), |p| base.join(p));
+        let resolve = |configured: Option<PathBuf>, suffix: &str| {
+            if let Some(root) = root {
+                return root.join(suffix);
             }
-        });
-    let mut dirs: Vec<_> = install.library_dirs.iter().map(|p| base.join(p)).collect();
-    if let Some(parent) = runtime.parent() {
-        dirs.push(parent.into())
+            if let Some(p) = configured {
+                return base.join(p);
+            }
+            if standalone {
+                return cache.join("Models").join(suffix);
+            }
+            assets.join(suffix)
+        };
+        Ok(Self {
+            models: resolve(install.models, "models"),
+            bundle: resolve(install.bundle, "birds"),
+            detector: resolve(install.detector_dir, ""),
+            runtime,
+            cache,
+            libraries,
+            cuda_cache,
+            base: base.into(),
+        })
     }
-    dirs.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
-    cmd.env("PATH", env::join_paths(dirs)?)
-        .env("ORT_DYLIB_PATH", runtime)
+}
+
+fn engine(dir: &Path, job: &Job, layout: &Layout) -> Result<()> {
+    let cache = &layout.cache;
+    let mut cmd = Command::new(env::current_exe()?);
+    cmd.env("PATH", env::join_paths(&layout.libraries)?)
+        .env("ORT_DYLIB_PATH", &layout.runtime)
         .arg("--models")
-        .arg(
-            install
-                .models
-                .map_or_else(|| assets.join("models"), |p| base.join(p)),
-        )
+        .arg(&layout.models)
         .arg("--bundle")
-        .arg(
-            install
-                .bundle
-                .map_or_else(|| assets.join("birds"), |p| base.join(p)),
-        )
+        .arg(&layout.bundle)
         .arg("--detector-dir")
-        .arg(
-            install
-                .detector_dir
-                .map_or_else(|| assets.clone(), |p| base.join(p)),
-        )
+        .arg(&layout.detector)
         .args([
             "--backend",
             &job.backend,
@@ -138,10 +168,8 @@ fn engine(dir: &Path, job: &Job) -> Result<()> {
         .arg("--worker-dir")
         .arg(cache.join("Workers"));
     if job.backend != "cpu" {
-        let cuda = install
-            .cuda_cache
-            .map_or_else(|| cache.join("cuda-cache"), |p| base.join(p));
-        fs::create_dir_all(&cuda)?;
+        let cuda = &layout.cuda_cache;
+        fs::create_dir_all(cuda)?;
         cmd.env("CUDA_CACHE_PATH", cuda)
             .env("CUDA_CACHE_MAXSIZE", "1073741824");
     }
@@ -150,7 +178,7 @@ fn engine(dir: &Path, job: &Job) -> Result<()> {
         if cfg!(windows) {
             roots.push(cache.join("../BIDPIPE/Places"));
         }
-        roots.push(base.join("Places"));
+        roots.push(layout.base.join("Places"));
         match crate::place::counts(term, &roots, job.online) {
             Ok(path) => {
                 fs::write(
@@ -230,6 +258,9 @@ fn extract(dir: &Path, job: &mut Job) -> Result<()> {
         }
     }
     for p in &mut job.photos {
+        if p["file"].is_string() {
+            continue;
+        }
         let row = rows.remove(text(&p["id"])).unwrap_or_default();
         p["extraction_ms"] = row["extraction_ms"].clone();
         if let Some(file) = row["file"].as_str() {
@@ -247,13 +278,16 @@ fn extract(dir: &Path, job: &mut Job) -> Result<()> {
 }
 
 pub fn run(dir: &Path) -> Result<()> {
-    let result = process(dir);
+    run_with(dir, None)
+}
+pub(crate) fn run_with(dir: &Path, layout: Option<&Layout>) -> Result<()> {
+    let result = process(dir, layout);
     if let Err(e) = &result {
         let _ = fs::write(dir.join("runner.log"), format!("{e:#}"));
     }
     result
 }
-fn process(dir: &Path) -> Result<()> {
+fn process(dir: &Path, layout: Option<&Layout>) -> Result<()> {
     let dir = std::path::absolute(dir)?;
     let name = dir
         .file_name()
@@ -270,7 +304,8 @@ fn process(dir: &Path) -> Result<()> {
         "Canceled or empty job"
     );
     ensure!(
-        matches!(job.mode.as_str(), "embedded" | "lightroom")
+        (matches!(job.mode.as_str(), "embedded" | "lightroom")
+            || (layout.is_some() && job.mode == "standalone"))
             && matches!(job.backend.as_str(), "cuda16" | "cuda" | "cpu"),
         "Unknown mode or backend"
     );
@@ -279,6 +314,7 @@ fn process(dir: &Path) -> Result<()> {
         "Invalid paired trial"
     );
     let embedded = job.mode == "embedded";
+    let mixed = job.mode == "standalone";
     let mut ids = HashSet::new();
     for p in &job.photos {
         let id = text(&p["id"]);
@@ -293,10 +329,10 @@ fn process(dir: &Path) -> Result<()> {
     }
     let _lock =
         File::create_new(dir.join("batch.started")).context("Use a fresh batch directory")?;
-    if embedded {
+    if embedded || mixed {
         extract(&dir, &mut job)?
     }
-    if !embedded {
+    if !embedded && !mixed {
         for photo in &mut job.photos {
             if !Path::new(text(&photo["file"])).is_file() {
                 photo["file"] = Value::Null;
@@ -311,7 +347,15 @@ fn process(dir: &Path) -> Result<()> {
     let mut report = json!({"results":[]});
     if !photos.is_empty() {
         manifest(&dir, "manifest.json", &photos)?;
-        engine(&dir, &job)?;
+        let desktop;
+        let layout = match layout {
+            Some(l) => l,
+            None => {
+                desktop = Layout::load(None, false)?;
+                &desktop
+            }
+        };
+        engine(&dir, &job, layout)?;
         report = read(&dir.join("report/results.json"))?;
         let results = list(&report["results"]);
         ensure!(
@@ -332,10 +376,15 @@ fn process(dir: &Path) -> Result<()> {
             photo["file"] = json!(Path::new("report").join(image));
         }
         manifest(&dir, "manifest.json", &photos)?;
-        if embedded {
+        let previews = dir.join("previews");
+        if (embedded || mixed) && previews.join("manifest.json").is_file() {
             fs::remove_file(dir.join("previews/manifest.json"))?;
             for p in &job.photos {
-                if let Some(path) = p["file"].as_str() {
+                if let Some(path) = p["file"]
+                    .as_str()
+                    .map(Path::new)
+                    .filter(|p| p.parent() == Some(&previews))
+                {
                     fs::remove_file(path)?;
                 }
             }
