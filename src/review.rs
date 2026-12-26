@@ -422,7 +422,32 @@ pub fn prepare(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_report(dir: &Path, report: &mut Value, photos: &[Photo]) -> Result<()> {
+/// Optional local translations never affect model rankings or exported taxon IDs.
+pub(crate) fn template(bundle: Option<&Path>) -> String {
+    let template = include_str!("review.html").replace(
+        "__TRAINING_COUNTS__",
+        include_str!("training_counts.json").trim(),
+    );
+    let Some(data) = bundle
+        .and_then(|p| fs::read(p.join("german.json")).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| {
+            serde_json::from_value::<std::collections::BTreeMap<String, String>>(v["names"].clone())
+                .ok()
+        })
+    else {
+        return template;
+    };
+    let names = serde_json::to_string(&data)
+        .unwrap()
+        .replace('<', r"\u003c");
+    template.replace(
+        r#"id="german">{}</script>"#,
+        &format!(r#"id="german">{names}</script>"#),
+    )
+}
+
+fn write_report(dir: &Path, report: &mut Value, photos: &[Photo], bundle: &Path) -> Result<()> {
     for (i, photo) in photos.iter().enumerate() {
         let mut header = [0u8; 12];
         fs::File::open(&photo.path)?.read_exact(&mut header)?;
@@ -440,7 +465,7 @@ fn write_report(dir: &Path, report: &mut Value, photos: &[Photo]) -> Result<()> 
     let data = serde_json::to_string(report)?.replace('<', "\\u003c");
     fs::write(
         dir.join("index.html"),
-        include_str!("review.html").replace("__REPORT_DATA__", &data),
+        template(Some(bundle)).replace("__REPORT_DATA__", &data),
     )?;
     Ok(())
 }
@@ -501,7 +526,7 @@ pub fn finish(
         rows.iter_mut().for_each(triage);
     }
     if let Some(dir) = &args.report {
-        write_report(dir, &mut report, photos)?;
+        write_report(dir, &mut report, photos, &args.bundle)?;
     }
     serde_json::to_writer_pretty(io::stdout().lock(), &report)?;
     println!();

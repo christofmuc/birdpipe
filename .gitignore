@@ -17,3 +17,5 @@ __pycache__/
 *.[nN][eE][fF]
 *.[xX][mM][pP]
 *.safetensors
+/birdpipe-[0-9]*/
+/tests/ui/node_modules/

@@ -1,0 +1,6 @@
+{
+  "name": "birdpipe-review-tests",
+  "private": true,
+  "scripts": { "test": "node --test review.test.cjs" },
+  "devDependencies": { "playwright-core": "1.56.1" }
+}

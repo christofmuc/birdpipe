@@ -3,6 +3,7 @@ mod batch;
 mod burst;
 mod crops;
 mod detect;
+mod feedback;
 mod input;
 mod models;
 mod overlay;
@@ -48,6 +49,8 @@ enum Backend {
 enum Action {
     /// Analyze photos or folders and open a local HTML report
     Analyze(analyze::Options),
+    /// Edit an existing report locally without running inference
+    Review(feedback::Options),
     /// Install or verify the pinned model files
     #[command(subcommand)]
     Models(models::Action),
@@ -192,6 +195,7 @@ fn main() -> Result<()> {
     if let Some(action) = args.command {
         return match action {
             Action::Analyze(opts) => analyze::run(opts),
+            Action::Review(opts) => feedback::run(opts),
             Action::Models(action) => models::run(action),
             Action::Doctor(opts) => models::doctor(opts),
         };

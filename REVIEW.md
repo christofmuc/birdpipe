@@ -1,6 +1,13 @@
 # Context and local review
 
-With [the runtime and bundle installed](README.md) and [the detector ready](DETECTION.md), run from PowerShell.
+After [standalone setup](SETUP.md#standalone-setup), analyze a folder once and open the editable review.
+
+```sh
+birdpipe analyze ./photos --output ./results --no-open
+birdpipe review ./results
+```
+
+For a read-only review, open `./results/000001/report/index.html` directly. To generate a report with explicit detector settings instead, run this example from PowerShell.
 
 ```powershell
 .\target\release\birdpipe.exe --backend cuda16 --detector mask --recovery-threshold 0.15 --report reports/day1 a.jpg b.jpg c.jpg
@@ -8,7 +15,68 @@ With [the runtime and bundle installed](README.md) and [the detector ready](DETE
 
 Open `reports/day1/index.html`. Use the arrows to move between photos, select numbered regions and switch between original, mask, shadow and wider-context rankings. Use Needs review to focus on photos without a clear subject. Open the report with `#review` to go straight to a nonempty queue. All diagnostics includes cleared photos with warnings. Multiple species finds photos with at least two distinct species. Select each subject to inspect its crop. When a verdict has supporting regions, the overlay initially shows those regions. Reveal other boxes to inspect excluded detections and unresolved candidates. The Bursts filter shows frames with an independent consensus suggestion. The report keeps the initial choice visible when a different variant leads. It never writes to the originals or a catalog.
 
-Use a new report directory. It contains original JPEG/PNG copies in `photos/`, `index.html` and `results.json`. Treat the entire folder as private. It can contain precise GPS, timestamps, local source paths, original EXIF and optional embeddings. Keep these files together. No server, API key, Python or network is needed for review. Without `--report` the CLI prints the same results to stdout without copying photos.
+Use a new report directory. It contains original JPEG/PNG copies in `photos/`, `index.html` and `results.json`. Treat the entire folder as private. It can contain precise GPS, timestamps, local source paths, original EXIF and optional embeddings. Keep these files together. The static report needs no server, API key, Python or network. Without `--report` the CLI prints the same results to stdout without copying photos.
+
+## Interactive review
+
+Run `birdpipe review ./results` to edit an existing report. You can also pass a numbered batch, a report directory, its `index.html` or its `results.json`. Choose one numbered batch when a run contains several reports. No inference, runtime library or model download is needed. The report directory must be writable.
+
+The command starts a loopback-only server on a random port and opens your browser. Use `--no-open` to print the session URL without launching the browser. Keep the terminal running, treat the URL as private and edit in one tab. A second server cannot edit the same report. Stale tabs cannot overwrite newer revisions. **End review** stops the server for all tabs. Closing a tab leaves it running. You can also use Ctrl+C in the terminal after the status says **Saved**.
+
+### Reading the evidence
+
+The photo verdict summarizes the main subject and any additional species. **Needs review** reflects model uncertainty. **In progress** and **Finished** reflect your own workflow. **Corrected** compares accepted IDs with the original suggestion for each subject, including manual boxes. It does not measure agreement with the primary photo verdict.
+
+Select a region or the whole frame before accepting or rejecting an ID. The displayed ranking changes with the evidence image and geographic weighting. Compare the selected crop with its mask if the region looks incomplete. A high score can still describe the wrong subject.
+
+The colored dot and count beside a scientific name show [training coverage](README.md#training-coverage). Red means under 100 labeled images, amber 100 to 999 and green at least 1,000. Missing counts leave the indicator blank. Underlined scientific names open English Wikipedia searches in a new tab. Optional [German names](README.md#german-names-and-wikipedia) are searchable and appear alongside matching scientific names. These features leave model scores unchanged.
+
+### Decisions and shortcuts
+
+| Control | Effect |
+| --- | --- |
+| Enter | On an untouched photo, accept all proposed species and advance. After edits, finish and advance. In search, select the first result |
+| 1 through 5 | Accept a candidate from the displayed ranking for the current subject |
+| Bird | Keep this subject as a bird even if the species is uncertain |
+| M | Mute an irrelevant subject without calling the detection incorrect |
+| Non-bird | Record a false detection |
+| X | Reject the accepted species or initial suggestion for this subject |
+| D | Draw a missed bird. Drag a rectangle on the photograph. Escape cancels drawing |
+| U / N / S | Mark unresolved, mark no birds, or skip and advance |
+| Left / right | Navigate without finishing the photo |
+| Ctrl+Z or Cmd+Z | Undo a change, including a bulk operation, within the current session |
+
+After edits, the observations panel and thumbnail show your decisions. Expand **Original photo verdict** to compare the initial predictions. Rejecting a whole-frame candidate affects only the frame, even when a region has the same species. Muted and non-bird regions still offer read-only model evidence. Choose **Bird** to identify one again.
+
+**Accepting a species records the observation immediately.** The server updates JSON and CSV on every save. Marking a region as a bird without identifying its species adds no observation. Changing a species, clearing it, muting the region or marking it as non-bird updates only the affected evidence. If another region still supports the same accepted species, its observation remains.
+
+**Finish photo & next** tracks review progress. Editing a finished photo reopens it without losing accepted observations. Skip and Unresolved also retain accepted species. Use Clear to remove an ID, or No birds to clear all acceptances after a prompt. Reopening an older report with this version includes previously accepted draft IDs in both exports. The review queue includes filters for human decisions, manual regions and corrections. On restart the first draft or unreviewed frame opens.
+
+Use **Draw region** and search for the species by common, scientific or available German name, enter a custom name, or leave the bird unresolved. Manual regions have no model ranking. Use **View crop** to inspect them. Delete a misplaced box and redraw it. Search uses the matching installed taxonomy when available. Specify `--bundle PATH` for another matching bundle. Without a bundle you can still pick species from report rankings or enter names manually.
+
+**Review clear IDs** previews unreviewed single-subject species verdicts in the current list with no review or surprise flags. Check the filenames and species before confirming. Adjust confidence on accepted species and add notes for uncertain cases.
+
+### Saved data and exports
+
+Birdpipe saves edits automatically beside `results.json`. The original HTML, inference JSON and photographs stay unchanged. Wait for **Saved** before ending the session. Under **Export** you can download copies of the following files.
+
+| File | Contents |
+| --- | --- |
+| `feedback.json` | Authoritative version 1 state, revision, report SHA-256 and decisions keyed by supplied photo ID. Includes review time, source metadata, notes, region status, initial prediction, rejected taxa, accepted taxon and confidence |
+| `observations.json` | Version 1 accepted observations with matching revision, model and taxonomy revisions, source photo ID, file, dimensions, capture metadata, place, species and supporting evidence |
+| `observations.csv` | Flat accepted observations with region IDs and corresponding confidence values separated by pipes. Use JSON for exact text and geometry |
+
+Observation exports are regenerated on save and on reopening a saved review. Each row represents one species in one photo. Multiple boxes for the same species provide supporting evidence, not an individual count. Custom names have a null taxon ID. Region IDs are local to a photo. Numeric keys refer to detections, `frame` to whole-frame evidence and `m1`, `m2`, etc. to manually drawn regions. Boxes store normalized left, top, right and bottom coordinates relative to the displayed image. Coordinates only transfer across resizes with unchanged crop and orientation.
+
+Keep the entire report private. Data can include source paths, coordinates, exact capture times and notes. Host-supplied photo IDs are preserved. Standalone IDs include a sequence number and filename, so match separate exports using source identity and capture time before comparing boxes. A new analysis has its own feedback. Copying feedback onto changed results is rejected. No catalog changes or training happen during review.
+
+### Resuming and recovering edits
+
+Restart `birdpipe review` with the same report path. Use the new session URL. Undo history lasts only for the open page. An existing report opens with the current review interface, while its original static HTML retains the interface it was generated with.
+
+If the page reports **Save failed**, keep the tab open. Use **Retry** after restoring the connection. If another tab saved a newer revision or the server stopped, choose **Save pending edits** before reloading. The downloaded `pending-feedback.json` records unsaved changes for manual reconciliation. It is not a replacement for `feedback.json`.
+
+For analysis, join observations to `results.json` by `photo_id`. Compare the accepted taxon ID with `verdict.primary.id` for the main subject or inspect `verdict.taxa` for multi-species photos. Compare region decisions with the corresponding evidence by region ID. Keep genus-only suggestions, missing verdicts, explicit rejections and untouched photos separate. A missing observation alone does not establish a model error.
 
 ## Model inputs and genus suggestions
 
@@ -187,3 +255,15 @@ A minimal job for a rendered input looks like this.
 ~~~
 
 For embedded mode supply original instead of file. Set trial to true for CSV evaluation and optional post-inference reference labels. Paired trials also set compare to true and use matching numbered folders under embedded and lightroom. Run embedded first. Render failures carry an error string. The engine writes processed.txt after report and summary completion. Use a fresh folder to retry a failed job. Never share job files, cached labels or report photos without checking their metadata.
+
+## Browser regression tests
+
+The Windows workflow exercises the release server in headless Edge. Tests create temporary reports with synthetic photos and check visible choices, persisted feedback and exported evidence. They require no models or personal photographs. The browser driver is a development dependency only.
+
+```sh
+cargo build --locked --release --bin birdpipe
+npm --prefix tests/ui ci --ignore-scripts
+npm --prefix tests/ui test
+```
+
+Use Node.js 20 or newer. The suite uses Edge on Windows and Chrome elsewhere. Set `BIRDPIPE_BROWSER` or `BIRDPIPE_BIN` to an absolute executable path to override either.

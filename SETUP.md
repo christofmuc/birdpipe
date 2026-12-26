@@ -1,5 +1,7 @@
 # Birdpipe setup and benchmarks
 
+If you already have a report and the Birdpipe binary, skip model setup and [open the report for editing](REVIEW.md#interactive-review).
+
 ## Build and run
 
 Use 64-bit Rust 1.91 or later. Run `cargo test --locked --release` for model-free tests and `cargo build --locked --release` for the CLI.
@@ -14,7 +16,8 @@ Build the release binary and use its full path or put it on PATH. Install [ONNX 
 ```sh
 birdpipe models install --from ./assets
 birdpipe doctor
-birdpipe analyze ./photos --recursive --output ./results
+birdpipe analyze ./photos --recursive --output ./results --no-open
+birdpipe review ./results
 ```
 
 The installer uses the embedded [versioned manifest](models.json). Only the encoder currently has public URLs. Each file must match its pinned size and SHA-256, including local imports. Locally regenerated files can differ across toolchains. Use the low-level commands for custom bundles. The installer checks for missing local inputs before fetching large files. It stages each file next to its destination and publishes it only after verification. Rerun the same command after an interruption to resume when the server supports ranges.
@@ -24,7 +27,7 @@ The installer uses the embedded [versioned manifest](models.json). Only the enco
 - `birdpipe models update --from ./assets` reconciles files to the pins in the installed binary. Upgrade Birdpipe to change pins. Add `--offline` to install or update exclusively from local files, including `models/fp16/encoder.onnx` or both `models/fp32/encoder.{onnx,weights}`.
 - New installations use `%LOCALAPPDATA%/Birdpipe/Models` on Windows, `~/Library/Caches/Birdpipe/Models` on macOS and `~/.cache/birdpipe/Models` on Linux. An adjacent [birdpipe.json](REVIEW.md#desktop-batches) can override paths. Pass `--model-dir PATH` on each command for a portable root overriding model paths. For prepared files in place, use `birdpipe analyze ./photos --model-dir ./assets`. The older low-level commands retain their existing defaults.
 - `analyze` fetches missing public files on first use unless given `--offline`. Place lookups are cache-only unless you specify `--place "Utah" --online`. Seasonal weighting requires a usable capture month. No photo is uploaded.
-- The report directory must be new. It defaults to `birdpipe-<timestamp>` in the current directory. Each numbered batch contains `report/index.html`, `report/results.json` and logs. The top-level index includes skipped files. Birdpipe opens the interactive report for a single complete batch, otherwise the index. By default all photos share one report. Only `--batch-size N` splits a shoot into reports of at most N photos. Burst analysis stops at each split. Progress on stderr counts classified photos within each batch. Use `--quiet` (or `-q`) to suppress progress, including model download notices. The report path stays on stdout and warnings and errors remain on stderr. Add `--no-open` for scripts. Keep reports private as they can contain source paths, coordinates and photos.
+- The report directory must be new. It defaults to `birdpipe-<timestamp>` in the current directory. Each numbered batch contains `report/index.html`, `report/results.json` and logs. The top-level index includes skipped files. Unless you specify `--no-open`, analysis opens the read-only HTML report for a single complete batch or the index for a split or incomplete run. By default all photos share one report. Only `--batch-size N` splits a shoot into reports of at most N photos. Burst analysis stops at each split. Progress on stderr counts classified photos within each batch. Use `--quiet` (or `-q`) to suppress progress, including model download notices. The report path stays on stdout and warnings and errors remain on stderr. Add `--no-open` for scripts. Keep reports private as they can contain source paths, coordinates and photos.
 
 ### ONNX Runtime 1.32.0
 

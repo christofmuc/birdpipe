@@ -13,6 +13,11 @@ jobs:
       - uses: actions/checkout@v7
       - run: cargo build --locked --release --bins
       - run: cargo test --locked --release
+      - name: Exercise review decisions in headless Edge
+        run: |
+          npm --prefix tests/ui ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Browser driver installation failed' }
+          npm --prefix tests/ui test
       - name: Verify the Windows x64 CPU runtime without models
         run: |
           $package = 'onnxruntime-win-x64-1.32.0'
