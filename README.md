@@ -47,6 +47,8 @@ Birdpipe reads JPEGs, PNGs and Nikon NEF previews. It uses Mask R-CNN and checks
 
 The [asset installer](SETUP.md#standalone-setup) downloads the encoder. The detector and text bundles still need local preparation or import. See the [redistribution review](DISTRIBUTION.md).
 
+Try the [six field examples](examples/README.md) to compare a change in pose, a leaf competing with a hummingbird, partly hidden birds, a crowded tree and two distant birds in flight.
+
 ## Record review decisions
 
 For a new shoot, run these two commands after setup. If you already have the analysis, run only the second command with your existing output directory.
