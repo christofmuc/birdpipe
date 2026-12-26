@@ -51,6 +51,7 @@ def main(host):
         for doc in ("LICENSE", "README.md", "SETUP.md", "DETECTION.md", "REVIEW.md",
                     "DISTRIBUTION.md", "models.json"):
             shutil.copy2(doc, folder)
+        shutil.copytree("docs/images", folder / "docs/images")
         notices(host, folder / "THIRD-PARTY-NOTICES.txt")
         print(shutil.make_archive(str(output / name), archive_format, temp, name))
 

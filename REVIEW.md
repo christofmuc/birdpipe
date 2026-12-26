@@ -29,7 +29,25 @@ The photo verdict summarizes the main subject and any additional species. **Need
 
 Select a region or the whole frame before accepting or rejecting an ID. The displayed ranking changes with the evidence image and geographic weighting. Compare the selected crop with its mask if the region looks incomplete. A high score can still describe the wrong subject.
 
-The colored dot and count beside a scientific name show [training coverage](README.md#training-coverage). Red means under 100 labeled images, amber 100 to 999 and green at least 1,000. Missing counts leave the indicator blank. Underlined scientific names open English Wikipedia searches in a new tab. Optional [German names](README.md#german-names-and-wikipedia) are searchable and appear alongside matching scientific names. These features leave model scores unchanged.
+The colored dot and count beside a scientific name show [training coverage](#training-coverage). Red means under 100 labeled images, amber 100 to 999 and green at least 1,000. Missing counts leave the indicator blank. Underlined scientific names open English Wikipedia searches in a new tab. Optional [German names](#german-names-and-wikipedia) are searchable and appear alongside matching scientific names. These features leave model scores unchanged.
+
+### Training coverage
+
+The colored dot beside each matched species shows how many images in the [TreeOfLife-200M catalog](https://huggingface.co/datasets/imageomics/TreeOfLife-200M/blob/5f2dc493b3dc0e544438a04038ab15faa646b749/dataset/catalog.parquet) carry that label. Red means fewer than 100 images, amber means 100 through 999, and green means at least 1,000. Use these rough bands to decide which suggestions deserve a closer look. They measure sample size only. They do not measure image diversity or ID accuracy and have no effect on ranking, review status or exports.
+
+Birdpipe includes the counts offline in `src/training_counts.json`. To reproduce them, filter the pinned catalog to Aves, exclude rows missing genus or species, and count rows by genus and species (36,165,771 rows across 10,785 names). Reports with a different taxonomy revision, unresolved genera and unmatched names omit the indicator.
+
+### German names and Wikipedia
+
+Click an underlined scientific name to search English Wikipedia in a new tab. The search query contains the scientific name. The photo and review decisions stay local.
+
+To show and search German names, download the [IOC 15.2 multilingual workbook](https://worldbirdnames.org/Multiling%20IOC%2015.2.xlsx). With Python and openpyxl installed, run this once, adjusting the destination to sit beside your bird bundle's `bundle.json`.
+
+```sh
+python tools/prepare_german.py "Multiling IOC 15.2.xlsx" assets/birds/german.json
+```
+
+If you prepared a separate folder, use `birdpipe review ./results --bundle ./assets/birds` to select it. Restart `birdpipe review` to use the names with existing reports. New static reports embed them. German names appear only for exact scientific matches. Exported observations retain their original taxonomy.
 
 ### Decisions and shortcuts
 

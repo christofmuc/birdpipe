@@ -1,152 +1,80 @@
 # Birdpipe
 
-**Find and identify birds in photographs, then review the evidence locally.**
+**Find the birds in a shoot, check the field marks and keep a record of what you saw.** Birdpipe scans your photographs on your computer and opens a report in your browser. You decide which identifications to keep.
 
-Birdpipe is a standalone Rust command-line tool for bird photographers. Give it a folder of photos, inspect a local HTML report, then record your decisions and export accepted observations as JSON or CSV. No photo catalog or cloud inference account is required.
+[**Download the sample report**](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) · [Get Birdpipe for macOS or Windows](https://github.com/christofmuc/birdpipe/releases) · [Setup guide](SETUP.md#standalone-setup)
 
-A bird can occupy a few pixels in a large frame. Two species can share a branch. Birdpipe scans overlapping tiles at full resolution, locates individual subjects, and lets you compare the image crops behind each suggestion.
+[![Birdpipe report with a close view of a red-billed hornbill in Namibia, the Needs review queue and three views of the bird](docs/images/report.jpg)](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip)
 
-## What you can do
+**Try it without installing anything.** Unzip the [sample report](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) (4.7 MB) and open `birdpipe-sample/index.html`. Find the hummingbird in Costa Rica, compare the hornbills in Namibia and look for the second bird over the cliffs of Zion. The report works offline.
 
-- **Review a shoot.** Start with the **Needs review** queue. A clear identification can clear a photo even when other detections remain uncertain. Reveal the other regions whenever you want to check for a second bird.
-- **Record observations.** Confirm a species, correct an ID or draw a box around a missed bird. Each accepted species is exported immediately, even while the photo is still in progress.
-- **Inspect the evidence.** Compare a padded crop, a soft mask, a shadow-lifted view and wider context when available. Inspect the whole-frame ranking separately.
-- **Keep uncertainty visible.** A close call can stay at genus level or remain unresolved. Model scores are ranking evidence, not calibrated probabilities.
-- **Use location and season.** Supply a place name or cached observations. Compare visual rankings with the locally weighted results and look for unusual sightings.
-- **Work with bursts and raw files.** Compare neighboring frames, or extract the camera JPEG from supported Nikon NEFs without developing the raw image.
+## From a whole frame to a single bird
 
-## Download a binary
+Look just below the purple flowers. Select the numbered box and choose **View crop** to see the bill, throat and tail. Toggle **Regions** to hide the outline.
 
-Check [GitHub Releases](https://github.com/christofmuc/birdpipe/releases) for Apple silicon macOS and x64 Windows archives. Each includes the `birdpipe` and `birdpipe-ebird` commands, setup guides and license notices. Follow [standalone setup](SETUP.md#standalone-setup) for ONNX Runtime, the models and species data. If a binary is unavailable, build from source below.
+| Costa Rica · Region 1 | The same bird up close |
+| --- | --- |
+| ![Detector box around a tiny hummingbird among tangled stems](docs/images/find.jpg) | ![Zoomed view showing a long red bill and a rufous tail](docs/images/inspect.jpg) |
 
-## Try it without models
+The report suggests a **Rufous-tailed hummingbird**. Switch from **Padded crop** to **Soft mask** to see how much the background influences the ranking. Try **Shadow lift** to check details in dark plumage.
 
-Use 64-bit Rust 1.91 or later. These commands build the CLI and run tests that require no model downloads.
+## How much training data did the classifier have?
+
+<img align="right" width="320" src="docs/images/coverage.jpg" alt="Five hornbill suggestions with scores and training counts ranging from 90 to 1,112 images">
+
+Which red-billed hornbill is hiding in the branches? The report flags this photo for review. The traffic lights show how often each species label appears in the classifier’s training catalog.
+
+- 🟢 **1,000 or more** labeled images
+- 🟠 **100–999** labeled images
+- 🔴 **Fewer than 100** labeled images
+
+The green dot beside Northern red-billed hornbill counts 1,112 training images. It cannot tell you whether the bird in front of you belongs to that species. The scores rank alternatives. You can leave the species unresolved.
+
+[How Birdpipe counts training images](REVIEW.md#training-coverage)
+
+<br clear="all">
+
+## One tree, several possible species
+
+![Namibian tree with numbered detections, a highlighted finch candidate and multiple taxa in the verdict panel](docs/images/flock.jpg)
+
+In [this tree in Namibia](examples/namibia-02.jpg), regions **5** and **15** both suggest a Red-headed finch. Region **8** suggests a Hawfinch. Would you record it on the strength of that silhouette? Select each region to inspect its evidence, or reveal the other detections to look for birds the summary left out.
+
+You can accept one species and keep checking the others. Several boxes supporting the same species produce one observation for that photo. [Explore all six field examples](examples/README.md).
+
+## Draw a box, correct an ID, leave a note
+
+The HTML report is read-only. To try editing, [download Birdpipe](https://github.com/christofmuc/birdpipe/releases) and put the binary on your PATH. Run this command from the folder containing `birdpipe-sample`. Reviewing existing results needs no models or Python.
 
 ```sh
-git clone https://github.com/christofmuc/birdpipe.git
-cd birdpipe
-cargo build --locked --release --bins
-cargo test --locked --release
-cargo run --locked --release -- --help
+birdpipe review ./birdpipe-sample
 ```
 
-If you have a Nikon NEF, you can already extract its embedded JPEG and a replayable manifest. Choose a new output directory.
+![Manual box drawn around the hummingbird, with a species search and the original region muted](docs/images/draw.jpg)
 
-```sh
-cargo run --locked --release -- --extract-previews previews photo.NEF
-```
+Try muting the original box with **M**. Press **D** and drag around the bird to draw your own region. Search by common or scientific name, choose an ID and set your confidence. If the detector found a leaf, mark it **Non-bird**.
 
-## Analyze a folder
+![An accepted Rufous-tailed hummingbird with controls for notes and finishing the photo](docs/images/notes.jpg)
 
-After [one-time setup](SETUP.md#standalone-setup), put the release binary on your PATH or use its full path. The standalone command runs locally and opens the HTML report.
+Accepted species go straight to **CSV and JSON**. Your notes, boxes and rejected suggestions stay in the report folder alongside the original predictions. Wait for **Saved**, then choose **End review**. Reopen the folder to pick up where you left off.
 
-```sh
-birdpipe analyze ./photos
-birdpipe analyze ./photos --backend coreml
-birdpipe analyze ./photos --recursive --output ./results --place "Utah" --online
-birdpipe analyze photo.NEF photo.jpg --offline --no-open
-```
+[Review shortcuts](REVIEW.md#decisions-and-shortcuts) · [Saved feedback and exports](REVIEW.md#saved-data-and-exports)
 
-Birdpipe reads JPEGs, PNGs and Nikon NEF previews. [RF-DETR Seg Small](DETECTION.md#rf-detr-seg-small) is the default detector. Choose `--detector mask` for Mask R-CNN or `--detector faster` for box-only Faster R-CNN. [Repeated jobs](SETUP.md#repeated-detection-jobs) with the same settings reuse loaded models for five minutes after the last job finishes. One read-only HTML report covers the whole shoot by default. Use `--batch-size 100` to split it into reports of up to 100 photos with a combined index. Progress goes to stderr. Use `--quiet` to hide progress and `--no-open` to skip launching the browser. Place lookup uses cached monthly data unless you pass `--online`. The online lookup can disclose the place query to external services. Photos stay local.
+## Try your own photographs
 
-The [asset installer](SETUP.md#standalone-setup) downloads BioCLIP and RF-DETR. You still need ONNX Runtime and a prepared species bundle. With those files you can run Birdpipe without Python. The optional TorchVision detectors need local preparation or import. See the [redistribution review](DISTRIBUTION.md).
-
-Try the [six field examples](examples/README.md) to compare a change in pose, a leaf competing with a hummingbird, partly hidden birds, a crowded tree and two distant birds in flight.
-
-## Record review decisions
-
-For a new shoot, run these two commands after setup. If you already have the analysis, run only the second command with your existing output directory.
+After [one-time setup](SETUP.md#standalone-setup), point Birdpipe at a folder of JPEGs, PNGs or Nikon NEFs. Install the runtime, models and species data separately.
 
 ```sh
 birdpipe analyze ./photos --output ./results --no-open
 birdpipe review ./results
 ```
 
-Open an existing analysis in your browser without running the models again. Accept or reject species, mute distracting regions, or choose **Draw region** to mark a missed bird. Each accepted species is saved locally and exported to JSON and CSV immediately. Press Enter to finish a photo and advance. Reopen the same directory to resume. For split runs, pass a numbered batch such as `./results/000001`.
+Photos stay on your computer. You can [add local and seasonal context](REVIEW.md#seasonal-evidence) or [compare neighboring frames](REVIEW.md#burst-rules). Online place lookup is optional. Treat reports as private because they can include photo copies and GPS coordinates.
 
-Keep the terminal running while you edit. Wait for **Saved** before choosing **End review**. For the example above, the files are in `./results/000001/report/`.
+### Guides
 
-| File | What to use it for |
-| --- | --- |
-| `results.json` | Inspect Birdpipe's original predictions |
-| `feedback.json` | Resume decisions, rejections, notes and manual boxes |
-| `observations.json` | Read accepted species with source metadata and supporting regions |
-| `observations.csv` | Open one row per photo and accepted species in a spreadsheet |
+- [Installation and platform support](SETUP.md) · [Command-line examples](SETUP.md#analyze-a-folder) · [Build from source](SETUP.md#build-and-run)
+- [Detection and benchmarks](DETECTION.md) · [Classifier commands](SETUP.md#low-level-classifier-and-report-commands) · [Repeated jobs](SETUP.md#repeated-detection-jobs)
+- [Photo review](REVIEW.md) · [German names](REVIEW.md#german-names-and-wikipedia) · [Input manifest](REVIEW.md#input-contract-v1) · [JSON results](REVIEW.md#output-contract-v1)
 
-Back up the entire report folder. Review leaves your original photos and the model results untouched.
-
-The [review guide](REVIEW.md#interactive-review) covers shortcuts, manual IDs, export fields and privacy. Opening the original HTML file directly still gives a read-only report.
-
-### Training coverage
-
-The colored dot beside each matched species shows how many images in the [TreeOfLife-200M catalog](https://huggingface.co/datasets/imageomics/TreeOfLife-200M/blob/5f2dc493b3dc0e544438a04038ab15faa646b749/dataset/catalog.parquet) carry that label. Red means fewer than 100 images, amber means 100 through 999, and green means at least 1,000. Use these rough bands to decide which suggestions deserve a closer look. They measure sample size only. They do not measure image diversity or ID accuracy and have no effect on ranking, review status or exports.
-
-Birdpipe includes the counts offline in `src/training_counts.json`. To reproduce them, filter the pinned catalog to Aves, exclude rows missing genus or species, and count rows by genus and species (36,165,771 rows across 10,785 names). Reports with a different taxonomy revision, unresolved genera and unmatched names omit the indicator.
-
-### German names and Wikipedia
-
-Click an underlined scientific name to search English Wikipedia in a new tab. The search query contains the scientific name. The photo and review decisions stay local.
-
-To show and search German names, download the [IOC 15.2 multilingual workbook](https://worldbirdnames.org/Multiling%20IOC%2015.2.xlsx). With Python and openpyxl installed, run this once, adjusting the destination to sit beside your bird bundle's `bundle.json`.
-
-```sh
-python tools/prepare_german.py "Multiling IOC 15.2.xlsx" assets/birds/german.json
-```
-
-If you prepared a separate folder, use `birdpipe review ./results --bundle ./assets/birds` to select it. Restart `birdpipe review` to use the names with existing reports. New static reports embed them. German names appear only for exact scientific matches. Exported observations retain their original taxonomy.
-
-## Low-level classifier and report commands
-
-You need the native [ONNX Runtime 1.32.0 library](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0), the BioCLIP 2.5 Huge encoder and a matching species bundle. These large assets are separate from the source code. The optional region detector also needs its own model files.
-
-1. Follow the [runtime and model setup guide](SETUP.md). A prepared species bundle lets you run inference without Python. Building the bundle from scratch currently requires Python and a CUDA GPU with BF16 support.
-2. Set `ORT_DYLIB_PATH` to the absolute path of the ONNX Runtime library. Put the encoder in `assets/models` and the species bundle in `assets/birds`.
-3. With the FP32 encoder installed, try a centered bird in a JPEG or PNG. This uses the CPU and prints the top five suggestions as JSON.
-
-```sh
-cargo run --locked --release -- photo.jpg
-```
-
-The basic classifier takes a center crop. For small birds, off-center subjects or mixed flocks, [prepare the mask detector](DETECTION.md#prepare-detector-assets-once) and generate a report.
-
-```sh
-cargo run --locked --release -- --detector mask --recovery-threshold 0.15 --report reports/day-one a.jpg b.jpg
-```
-
-Open **`reports/day-one/index.html`** in a browser. Select a subject to inspect its crop and rankings. The same directory contains `results.json` for scripts. Use a fresh report directory for each run.
-
-For the standalone default in low-level mode, use [`--detector rfdetr`](DETECTION.md#rf-detr-seg-small) and point `--detector-dir` to the downloaded graph.
-
-For a batch of extracted previews, replace the image arguments with `--manifest previews/manifest.json`. On supported NVIDIA systems, add `--backend cuda` or `--backend cuda16` with the corresponding encoder. [CPU and CUDA use the same detector files](DETECTION.md#runtime-and-detector-compatibility).
-
-## Add a place hint
-
-Online lookup is opt-in. Preview the area first, then download monthly observation counts once.
-
-```sh
-cargo run --locked --release -- --resolve-place "Queensland, AU" --place-cache assets/places --area-only --online
-cargo run --locked --release -- --resolve-place "Queensland, AU" --place-cache assets/places --online
-```
-
-Pass the file path printed by the second command to `--occurrences` on an identification run. Birdpipe uses the photo’s capture month. Observation counts reflect reporting effort and coverage, so a missing record never rules out a species.
-
-## Privacy and platform support
-
-Image processing and inference run locally. Optional place lookup uses [GBIF](https://www.gbif.org/) for regions and observations and [Photon](https://github.com/komoot/photon) for other place names, using [OpenStreetMap contributors’ data](https://www.openstreetmap.org/copyright). Lookup sends area queries only. Reports can include copies of photographs, file paths, timestamps and GPS coordinates. Treat them as private.
-
-Windows x64 has been tested with CPU and NVIDIA CUDA inference. The [Windows](https://github.com/christofmuc/birdpipe/actions/workflows/windows.yml) and [macOS](https://github.com/christofmuc/birdpipe/actions/workflows/macos.yml) workflows build the CLI, run model-free tests and load the native CPU runtime. The [Apple silicon benchmarks](DETECTION.md#m1-pro-field-example-benchmark) cover local Core ML inference. Linux inference still needs validation.
-
-## Guides
-
-| Goal | Guide |
-| --- | --- |
-| Install the models or reproduce the reference comparison | [Setup and benchmarks](SETUP.md) |
-| Tune tiling, segmentation and GPU execution | [Bird detection](DETECTION.md) |
-| Save and export decisions | [Interactive review](REVIEW.md#interactive-review) and [export format](REVIEW.md#saved-data-and-exports) |
-| Understand verdicts, bursts and seasonal evidence | [Photo review](REVIEW.md) |
-| Automate processing | [Input manifest](REVIEW.md#input-contract-v1) · [JSON results](REVIEW.md#output-contract-v1) · [Repeated jobs](SETUP.md#repeated-detection-jobs) |
-
-## License
-
-Birdpipe’s source code is available under the [MIT License](LICENSE). Model weights, datasets and third-party libraries have their own licenses. See the [asset guide](SETUP.md) for sources and pinned revisions.
+Birdpipe source code is available under the [MIT License](LICENSE). [Separate terms](DISTRIBUTION.md) apply to model weights, datasets and third-party libraries.

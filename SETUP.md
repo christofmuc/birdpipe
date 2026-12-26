@@ -2,9 +2,25 @@
 
 If you already have a report and the Birdpipe binary, skip model setup and [open the report for editing](REVIEW.md#interactive-review).
 
+[Install a binary](#standalone-setup) · [Analyze a folder](#analyze-a-folder) · [Classifier commands](#low-level-classifier-and-report-commands) · [Platform support](#privacy-and-platform-support)
+
 ## Build and run
 
-Use 64-bit Rust 1.91 or later. Run `cargo test --locked --release` for model-free tests and `cargo build --locked --release` for the CLI.
+Use 64-bit Rust 1.91 or later. These commands build the CLI and run tests that require no model downloads.
+
+```sh
+git clone https://github.com/christofmuc/birdpipe.git
+cd birdpipe
+cargo build --locked --release --bins
+cargo test --locked --release
+cargo run --locked --release -- --help
+```
+
+If you have a Nikon NEF, you can already extract its embedded JPEG and a replayable manifest. Choose a new output directory.
+
+```sh
+cargo run --locked --release -- --extract-previews previews photo.NEF
+```
 
 ### Standalone setup
 
@@ -93,6 +109,64 @@ Python is only needed for conversion. Both the script and Birdpipe use the optim
 Both Core ML modes select the sibling graph automatically when present and verify its SHA-256 before loading. Move it out of the directory to return to the original graph. CPU and CUDA always use the original. Check `detector_sha256` in the report to see which graph ran.
 
 The original box head processes a variable number of proposals. The optimized graph pads the pooled features to the existing 1,000-proposal maximum so Core ML can compile the four convolutions with static shapes. It discards the extra rows before prediction. Device precision can change scores or detections near thresholds. Use `coreml-gpu` to exclude the Neural Engine when checking GPU performance.
+
+## Analyze a folder
+
+After [one-time setup](SETUP.md#standalone-setup), put the release binary on your PATH or use its full path. The standalone command runs locally and opens the HTML report.
+
+```sh
+birdpipe analyze ./photos
+birdpipe analyze ./photos --backend coreml
+birdpipe analyze ./photos --recursive --output ./results --place "Utah" --online
+birdpipe analyze photo.NEF photo.jpg --offline --no-open
+```
+
+Birdpipe reads JPEGs, PNGs and Nikon NEF previews. [RF-DETR Seg Small](DETECTION.md#rf-detr-seg-small) is the default detector. Choose `--detector mask` for Mask R-CNN or `--detector faster` for box-only Faster R-CNN. [Repeated jobs](SETUP.md#repeated-detection-jobs) with the same settings reuse loaded models for five minutes after the last job finishes. One read-only HTML report covers the whole shoot by default. Use `--batch-size 100` to split it into reports of up to 100 photos with a combined index. Progress goes to stderr. Use `--quiet` to hide progress and `--no-open` to skip launching the browser. Place lookup uses cached monthly data unless you pass `--online`. The online lookup can disclose the place query to external services. Photos stay local.
+
+The [asset installer](SETUP.md#standalone-setup) downloads BioCLIP and RF-DETR. You still need ONNX Runtime and a prepared species bundle. With those files you can run Birdpipe without Python. The optional TorchVision detectors need local preparation or import. See the [redistribution review](DISTRIBUTION.md).
+
+Try the [six field examples](examples/README.md) to compare a change in pose, a leaf competing with a hummingbird, partly hidden birds, a crowded tree and two distant birds in flight.
+
+## Low-level classifier and report commands
+
+You need the native [ONNX Runtime 1.32.0 library](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0), the BioCLIP 2.5 Huge encoder and a matching species bundle. These large assets are separate from the source code. The optional region detector also needs its own model files.
+
+1. Follow the [standalone setup](#standalone-setup). A prepared species bundle lets you run inference without Python. Building the bundle from scratch currently requires Python and a CUDA GPU with BF16 support.
+2. Set `ORT_DYLIB_PATH` to the absolute path of the ONNX Runtime library. Put the encoder in `assets/models` and the species bundle in `assets/birds`.
+3. With the FP32 encoder installed, try a centered bird in a JPEG or PNG. This uses the CPU and prints the top five suggestions as JSON.
+
+```sh
+cargo run --locked --release -- photo.jpg
+```
+
+The basic classifier takes a center crop. For small birds, off-center subjects or mixed flocks, [prepare the mask detector](DETECTION.md#prepare-detector-assets-once) and generate a report.
+
+```sh
+cargo run --locked --release -- --detector mask --recovery-threshold 0.15 --report reports/day-one a.jpg b.jpg
+```
+
+Open **`reports/day-one/index.html`** in a browser. Select a subject to inspect its crop and rankings. The same directory contains `results.json` for scripts. Use a fresh report directory for each run.
+
+For the standalone default in low-level mode, use [`--detector rfdetr`](DETECTION.md#rf-detr-seg-small) and point `--detector-dir` to the downloaded graph.
+
+For a batch of extracted previews, replace the image arguments with `--manifest previews/manifest.json`. On supported NVIDIA systems, add `--backend cuda` or `--backend cuda16` with the corresponding encoder. [CPU and CUDA use the same detector files](DETECTION.md#runtime-and-detector-compatibility).
+
+## Add a place hint
+
+Online lookup is opt-in. Preview the area first, then download monthly observation counts once.
+
+```sh
+cargo run --locked --release -- --resolve-place "Queensland, AU" --place-cache assets/places --area-only --online
+cargo run --locked --release -- --resolve-place "Queensland, AU" --place-cache assets/places --online
+```
+
+Pass the file path printed by the second command to `--occurrences` on an identification run. Birdpipe uses the photo’s capture month. Observation counts reflect reporting effort and coverage, so a missing record never rules out a species.
+
+## Privacy and platform support
+
+Image processing and inference run locally. Optional place lookup uses [GBIF](https://www.gbif.org/) for regions and observations and [Photon](https://github.com/komoot/photon) for other place names, using [OpenStreetMap contributors’ data](https://www.openstreetmap.org/copyright). Lookup sends area queries only. Reports can include copies of photographs, file paths, timestamps and GPS coordinates. Treat them as private.
+
+Windows x64 has been tested with CPU and NVIDIA CUDA inference. The [Windows](https://github.com/christofmuc/birdpipe/actions/workflows/windows.yml) and [macOS](https://github.com/christofmuc/birdpipe/actions/workflows/macos.yml) workflows build the CLI, run model-free tests and load the native CPU runtime. The [Apple silicon benchmarks](DETECTION.md#m1-pro-field-example-benchmark) cover local Core ML inference. Linux inference still needs validation.
 
 ## Encoder cache
 
