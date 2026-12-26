@@ -8,30 +8,43 @@ use ort::{session::Session, value::TensorRef};
 use serde::Serialize;
 use std::path::Path;
 
+mod rfdetr;
+
 const INPUT: u32 = 800;
 const BIRD: i64 = 16; // COCO category ID
 pub const MASK: usize = 28;
 
-#[derive(Clone, Copy, Debug, ValueEnum, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, ValueEnum, Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Faster,
+    #[default]
     Mask,
+    /// RF-DETR Seg Small (COCO instance segmentation)
+    Rfdetr,
 }
 
 impl Kind {
-    pub fn filename(self) -> &'static str {
-        match self {
-            Self::Faster => "faster.onnx",
+    pub fn graph(self, dir: &Path, backend: Backend) -> Result<(std::path::PathBuf, String)> {
+        if self == Self::Mask && matches!(backend, Backend::Coreml | Backend::CoremlGpu) {
+            let name = "mask-coreml.onnx";
+            let path = dir.join(name);
+            if path.try_exists()? {
+                return Ok((path, crate::models::pinned_hash(name)?));
+            }
+        }
+        let name = match self {
             Self::Mask => "mask.onnx",
-        }
-    }
-
-    pub fn hash(self) -> &'static str {
-        match self {
-            Self::Faster => "3340f9a6e81b088c899b9dbe802f5012714a32c59c7a405db7d0581a8d5d7094",
-            Self::Mask => "37751b070f4127de10cd0fa86f55affa85fb81d7ae338e2f70310ba948e58169",
-        }
+            Self::Faster => "faster.onnx",
+            Self::Rfdetr => "rfdetr-seg-small.onnx",
+        };
+        let hash = match self {
+            Self::Faster => {
+                "3340f9a6e81b088c899b9dbe802f5012714a32c59c7a405db7d0581a8d5d7094".to_owned()
+            }
+            _ => crate::models::pinned_hash(name)?,
+        };
+        Ok((dir.join(name), hash))
     }
 }
 
@@ -116,6 +129,7 @@ fn filters(input: u32, output: u32) -> Vec<Filter> {
 
 // Undo centered letterboxing and reject fragments touching an internal seam.
 struct Window {
+    size: u32,
     tile: Rect,
     width: u32,
     height: u32,
@@ -125,6 +139,7 @@ impl Window {
         let scale = INPUT as f64 / tile.width().max(tile.height()) as f64;
         let dim = |n: u32| (n as f64 * scale).round().max(1.) as u32;
         Self {
+            size: INPUT,
             tile,
             width: dim(tile.width()),
             height: dim(tile.height()),
@@ -136,7 +151,7 @@ impl Window {
     fn input(&self, img: &RgbImage) -> Vec<f32> {
         let t = self.tile;
         let (w, h) = (self.width as usize, self.height as usize);
-        let side = INPUT as usize;
+        let side = self.size as usize;
         let plane = side * side;
         let mut pixels = vec![0.; 3 * plane];
         if w != side || h != side {
@@ -202,7 +217,7 @@ impl Window {
     fn project(&self, b: &[f32], w: u32, h: u32) -> Option<Rect> {
         let t = self.tile;
         let convert = |v: f32, dim: u32, span: u32| {
-            ((v - ((INPUT - dim) / 2) as f32) * span as f32 / dim as f32)
+            ((v - ((self.size - dim) / 2) as f32) * span as f32 / dim as f32)
                 .round()
                 .clamp(0., span as f32) as u32
         };
@@ -248,8 +263,9 @@ pub struct ScanStats {
 }
 
 pub struct Detector {
+    kind: Kind,
     model: Session,
-    pub hash: &'static str,
+    pub hash: String,
     threshold: f32,
     side: u32,
     recovery: Option<f32>,
@@ -276,11 +292,11 @@ impl Detector {
             recovery.is_none_or(|v| (0.05..threshold).contains(&v)),
             "Recovery threshold must be at least 0.05 and below --threshold"
         );
-        let path = dir.join(kind.filename());
-        let hash = kind.hash();
-        verify(&path, hash)?;
+        let (path, hash) = kind.graph(dir, backend)?;
+        verify(&path, &hash)?;
         Ok(Self {
             model: session(&path, backend)?,
+            kind,
             hash,
             threshold,
             side,
@@ -314,15 +330,22 @@ impl Detector {
     ) -> Result<Vec<Hit>> {
         let (w, h) = img.dimensions();
         let mut hits = Vec::new();
-        // One CPU producer stays at most one tile ahead of the CUDA session.
+        let rf = self.kind == Kind::Rfdetr;
+        let floor = self.recovery.map_or(self.threshold, |_| 0.05);
+        // Keep at most one preprocessed tile ahead of inference.
         // A rendezvous preserves scan order and bounds memory even for large photos.
         std::thread::scope(|scope| {
             let (send, receive) = std::sync::mpsc::sync_channel(0);
             scope.spawn(move || {
                 for tile in windows {
                     let tick = std::time::Instant::now();
-                    let view = Window::new(tile);
-                    let input = view.input(img);
+                    let (view, input) = if rf {
+                        rfdetr::prepare(tile, img)
+                    } else {
+                        let view = Window::new(tile);
+                        let input = view.input(img);
+                        (view, input)
+                    };
                     if send.send((view, input, crate::ms(tick))).is_err() {
                         break;
                     }
@@ -333,11 +356,15 @@ impl Detector {
                 stats.preparation_ms += prep;
                 let tick = std::time::Instant::now();
                 let tensor = TensorRef::from_array_view((
-                    [1, 3, INPUT as usize, INPUT as usize],
+                    [1, 3, view.size as usize, view.size as usize],
                     input.as_slice(),
                 ))?;
-                let result = self.model.run(ort::inputs!["image"=>tensor])?;
+                let result = self.model.run(ort::inputs![tensor])?;
                 stats.inference_ms += crate::ms(tick);
+                if rf {
+                    hits.extend(rfdetr::decode(&result, &view, floor, w, h)?);
+                    continue;
+                }
                 let (_, boxes) = result["boxes"].try_extract_tensor::<f32>()?;
                 let (_, scores) = result["scores"].try_extract_tensor::<f32>()?;
                 let (_, labels) = result["labels"].try_extract_tensor::<i64>()?;
@@ -353,7 +380,7 @@ impl Detector {
                     "Unexpected detector output"
                 );
                 for (i, &score) in scores.iter().enumerate() {
-                    if labels[i] != BIRD || score < self.recovery.map_or(self.threshold, |_| 0.05) {
+                    if labels[i] != BIRD || score < floor {
                         continue;
                     }
                     if let Some(bounds) = view.project(&boxes[i * 4..i * 4 + 4], w, h) {
@@ -470,16 +497,62 @@ fn select(mut hits: Vec<Hit>, threshold: f32) -> Vec<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires ORT_DYLIB_PATH, both Core ML detector assets and the field examples"]
+    fn benchmark_coreml_detectors() -> Result<()> {
+        let dir = Path::new("assets");
+        ensure!(
+            dir.join("mask-coreml.onnx").is_file(),
+            "Prepare the optimized Mask R-CNN graph first"
+        );
+        let mut files = std::fs::read_dir("examples")?
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        files.retain(|p| p.extension().is_some_and(|ext| ext == "jpg"));
+        files.sort();
+        ensure!(!files.is_empty(), "No example JPEGs");
+        for kind in [Kind::Mask, Kind::Rfdetr] {
+            let start = std::time::Instant::now();
+            let mut detector = Detector::load(dir, kind, Backend::Coreml, 0.5, 960, Some(0.15))?;
+            println!("{kind:?} {} load_ms={:.1}", detector.hash, crate::ms(start));
+            for file in &files {
+                let image = crate::preprocess::decode(file)?.into_rgb8();
+                let start = std::time::Instant::now();
+                let (hits, stats) = detector.detect(&image)?;
+                let elapsed = crate::ms(start);
+                println!(
+                    "{kind:?} {} windows={} regions={} detection_ms={elapsed:.1} inference_ms={:.1}",
+                    file.display(),
+                    stats.windows,
+                    hits.len(),
+                    stats.inference_ms
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn backends_verify_the_same_original_detector_even_with_a_legacy_file() {
         let dir = std::env::temp_dir().join(format!("birdpipe-detectors-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        for (kind, stem) in [(Kind::Mask, "mask"), (Kind::Faster, "faster")] {
+        for (kind, stem) in [
+            (Kind::Mask, "mask"),
+            (Kind::Faster, "faster"),
+            (Kind::Rfdetr, "rfdetr-seg-small"),
+        ] {
             let legacy = dir.join(format!("{stem}-cuda.onnx"));
             let original = dir.join(format!("{stem}.onnx"));
             std::fs::write(&legacy, b"legacy").unwrap();
             std::fs::write(&original, b"invalid original").unwrap();
-            for backend in [Backend::Cpu, Backend::Cuda, Backend::Cuda16] {
+            for backend in [
+                Backend::Cpu,
+                Backend::Cuda,
+                Backend::Cuda16,
+                Backend::Coreml,
+                Backend::CoremlGpu,
+            ] {
                 let err = Detector::load(&dir, kind, backend, 0.5, 960, None)
                     .err()
                     .unwrap();
@@ -493,6 +566,33 @@ mod tests {
         }
         std::fs::remove_dir(dir).unwrap();
     }
+    #[test]
+    fn coreml_box_head_is_optional_verified_and_mask_only() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("birdpipe-coreml-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let optimized = dir.join("mask-coreml.onnx");
+        std::fs::write(&optimized, b"wrong graph")?;
+        for backend in [Backend::Coreml, Backend::CoremlGpu] {
+            assert_eq!(
+                Kind::Faster.graph(&dir, backend)?.0,
+                dir.join("faster.onnx")
+            );
+            let err = Detector::load(&dir, Kind::Mask, backend, 0.5, 960, None)
+                .err()
+                .unwrap();
+            assert_eq!(
+                err.to_string(),
+                format!("SHA-256 mismatch for {}", optimized.display())
+            );
+        }
+        for backend in [Backend::Cpu, Backend::Cuda, Backend::Cuda16] {
+            assert_eq!(Kind::Mask.graph(&dir, backend)?.0, dir.join("mask.onnx"));
+        }
+        std::fs::remove_file(optimized)?;
+        std::fs::remove_dir(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn recovery_never_adds_a_weak_candidate_to_a_confident_scene() {
         let hit = |score| Hit {

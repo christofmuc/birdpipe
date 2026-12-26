@@ -242,13 +242,13 @@ The Rust CLI resolves a name without loading models. Example for macOS or Linux,
 
 The first command prints the selected area. The second prints a file path for --occurrences. ISO country codes take precedence over abbreviations. First-level regions use the global [GBIF administrative index](https://api.gbif.org/v1/geocode/gadm/search?gadmLevel=1&limit=1). Unmatched names use [Photon](https://github.com/komoot/photon) and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) data. These areas are approximate rectangles covering the feature extent and at least about 25 km in each direction from its center. Qualify names with a parent region or country when ambiguous. A new empty cache forces fresh resolution and observation counts. Cache the index, query mapping and counts together for offline use.
 
-The macOS workflow builds binaries and tests the engine without model downloads. Model execution on macOS remains unverified.
+The macOS workflow builds binaries and tests the engine without model downloads. See the [Apple silicon detector benchmark](DETECTION.md#m1-pro-field-example-benchmark).
 
 ### Desktop batches
 
 Run birdpipe --batch /path/to/run/000001 against a fresh numbered directory containing job.json. This optional protocol supports external callers. For ordinary command-line use, pass image paths or a manifest directly. This entry point needs no shell scripts or Java. The engine launches its own worker client using the installed binary path. It ignores launcher values in older jobs. The model layout defaults to assets/models, assets/birds and assets beside the executable. For [ONNX Runtime 1.32.0](SETUP.md#onnx-runtime-1320), batch jobs check the configured runtime path first, then ORT_DYLIB_PATH, then assets/onnxruntime/1.32.0/lib beside the executable, then the executable directory itself. Development trials record the loaded version in batches.csv. A trusted birdpipe.json beside the executable can override models, bundle, detector_dir, runtime, library_dirs (an array), cache and cuda_cache. Relative paths start at the executable directory. Use a user-writable cache.
 
-A minimal job for a rendered input looks like this.
+Legacy desktop jobs without a `detector` field keep Mask R-CNN. Set `"detector":"rfdetr"` to select the standalone default with a local RF-DETR graph. A minimal job for a rendered input looks like this.
 
 ~~~json
 {"mode":"lightroom","backend":"cpu","photos":[{"id":"frame-1","file":"/absolute/path/photo.jpg","metadata":{}}]}

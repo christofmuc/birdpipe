@@ -66,7 +66,10 @@ fn directory(args: &Args) -> Result<PathBuf> {
         args.bundle.join("vectors.f32"),
         args.bundle.join("nonbirds/bundle.json"),
         args.bundle.join("nonbirds/vectors.f32"),
-        args.detector_dir.join(args.detector.unwrap().filename()),
+        args.detector
+            .unwrap()
+            .graph(&args.detector_dir, args.backend)?
+            .0,
     ] {
         hash.update(format!("{:?}", std::path::absolute(&path)?));
         if path.try_exists()? {

@@ -43,6 +43,10 @@ enum Backend {
     Cpu,
     Cuda,
     Cuda16,
+    /// Accelerate detection with Core ML (all compute units). Keep BioCLIP on CPU.
+    Coreml,
+    /// Accelerate detection with Core ML (CPU and GPU). Keep BioCLIP on CPU.
+    CoremlGpu,
 }
 
 #[derive(Clone, clap::Subcommand)]
@@ -158,7 +162,23 @@ fn ms(start: Instant) -> f64 {
 
 fn session(graph: &Path, backend: Backend) -> Result<Session> {
     let mut builder = Session::builder()?;
-    if backend != Backend::Cpu {
+    if matches!(backend, Backend::Coreml | Backend::CoremlGpu) {
+        use ort::execution_providers::coreml::{
+            CoreMLComputeUnits, CoreMLExecutionProvider, CoreMLModelFormat,
+        };
+        ensure!(cfg!(target_os = "macos"), "Core ML requires macOS");
+        let units = if backend == Backend::CoremlGpu {
+            CoreMLComputeUnits::CPUAndGPU
+        } else {
+            CoreMLComputeUnits::All
+        };
+        builder = builder.with_execution_providers([CoreMLExecutionProvider::default()
+            .with_model_format(CoreMLModelFormat::MLProgram)
+            .with_static_input_shapes(true)
+            .with_compute_units(units)
+            .build()
+            .error_on_failure()])?;
+    } else if backend != Backend::Cpu {
         builder = builder.with_execution_providers([CUDAExecutionProvider::default()
             .with_conv_algorithm_search(CuDNNConvAlgorithmSearch::Heuristic)
             .build()
@@ -235,6 +255,13 @@ fn run(args: Args, cache: &mut Option<Engine>) -> Result<()> {
             "Keep --overlays outside the new report directory"
         );
     }
+    let encoder_backend = match args.backend {
+        Backend::Coreml | Backend::CoremlGpu => {
+            ensure!(args.detector.is_some(), "Core ML requires --detector");
+            Backend::Cpu
+        }
+        backend => backend,
+    };
     let half = args.backend == Backend::Cuda16;
     let runtime = std::env::var("ORT_DYLIB_PATH").with_context(|| {
         format!("Set ORT_DYLIB_PATH to the ONNX Runtime {RUNTIME_RELEASE} shared library")
@@ -249,7 +276,7 @@ fn run(args: Args, cache: &mut Option<Engine>) -> Result<()> {
             let graph = model(&args.models, half)?;
             *cache = Some(Engine {
                 bundle: Bundle::load(&args.bundle).context("Reading species bundle")?,
-                encoder: session(&graph, args.backend)?,
+                encoder: session(&graph, encoder_backend)?,
                 detector: detect::Detector::load(
                     &args.detector_dir,
                     kind,
@@ -270,7 +297,7 @@ fn run(args: Args, cache: &mut Option<Engine>) -> Result<()> {
     let verify_ms = ms(verification);
     let bundle = Bundle::load(&args.bundle).context("Reading species bundle")?;
     let load = Instant::now();
-    let mut session = session(&graph, args.backend)?;
+    let mut session = session(&graph, encoder_backend)?;
     let session_ms = ms(load);
     let startup_ms = ms(start);
     if let Some(dir) = &args.report {

@@ -1,0 +1,45 @@
+name: Release binaries
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  macos:
+    uses: ./.github/workflows/macos.yml
+    with:
+      package: true
+  windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      package: true
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: birdpipe-*
+          merge-multiple: true
+          path: dist
+      - name: Publish both archives and their checksums
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(birdpipe-macos-arm64.tar.gz birdpipe-windows-x64.zip)
+          sha256sum "${files[@]}" > SHA256SUMS
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Birdpipe $GITHUB_REF_NAME" \
+            --notes "Includes the CLI and setup guide. ONNX Runtime and model assets are separate. See SETUP.md in the archive." \
+            "${flags[@]}" "${files[@]}" SHA256SUMS

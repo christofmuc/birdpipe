@@ -1,4 +1,4 @@
-use crate::{Backend, batch, models};
+use crate::{batch, models};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +25,7 @@ pub struct AnalyzeOptions {
     /// Allow geocoding and GBIF lookups if the place isn't cached
     #[arg(long, requires = "place", conflicts_with = "offline")]
     online: bool,
-    /// Disable automatic encoder downloads and online place lookup
+    /// Disable automatic model downloads and online place lookup
     #[arg(long)]
     offline: bool,
     /// Leave the report closed
@@ -37,6 +37,12 @@ pub struct AnalyzeOptions {
     /// Split into reports of at most N photos (default: one report for all photos)
     #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
     batch_size: Option<u32>,
+    /// Region detector for all photos in this run
+    #[arg(long, value_enum, default_value = "rfdetr")]
+    detector: crate::detect::Kind,
+    /// Use a locally prepared species bundle instead of the release bundle
+    #[arg(long)]
+    bundle: Option<PathBuf>,
     #[command(flatten)]
     models: models::Options,
 }
@@ -159,29 +165,28 @@ pub fn run(opts: AnalyzeOptions) -> Result<()> {
     if !opts.quiet {
         eprintln!("Found {} photos", files.len());
     }
-    let (layout, backend) = opts.models.resolve()?;
+    let (mut layout, backend) = opts.models.resolve()?;
     if !opts.quiet {
-        eprintln!("Backend {backend:?}");
+        eprintln!("Backend {backend:?}, detector {:?}", opts.detector);
     }
     ensure!(
         layout.runtime.is_absolute() && layout.runtime.is_file(),
         "ONNX Runtime missing at {}. Set ORT_DYLIB_PATH or see SETUP.md",
         layout.runtime.display()
     );
-    models::prepare(
+    if let Some(dir) = &opts.bundle {
+        layout.bundle = std::path::absolute(dir)?;
+    }
+    models::prepare_analysis(
         &layout,
         backend,
-        None,
-        false,
+        opts.detector,
+        opts.bundle.is_some(),
         !opts.offline,
-        false,
         opts.quiet,
     )?;
-    let backend = match backend {
-        Backend::Cpu => "cpu",
-        Backend::Cuda => "cuda",
-        Backend::Cuda16 => "cuda16",
-    };
+    let backend = clap::ValueEnum::to_possible_value(&backend).unwrap();
+    let backend = backend.get_name();
     fs::create_dir_all(output.parent().context("Invalid output path")?)?;
     fs::create_dir(&output)?;
     fs::write(output.join(".birdpipe"), "1")?;
@@ -203,7 +208,7 @@ pub fn run(opts: AnalyzeOptions) -> Result<()> {
             .enumerate()
             .map(|(j, p)| photo(p, i * size + j + 1))
             .collect::<Result<Vec<_>>>()?;
-        let job = json!({"mode":"standalone","showProgress":!opts.quiet,"backend":backend,"place":opts.place,"online":opts.online,"photos":photos});
+        let job = json!({"mode":"standalone","showProgress":!opts.quiet,"backend":backend,"detector":opts.detector,"place":opts.place,"online":opts.online,"photos":photos});
         fs::write(dir.join("job.json"), serde_json::to_vec_pretty(&job)?)?;
         batch::run_with(&dir, Some(&layout))
             .with_context(|| format!("Processing {}", dir.display()))?;
@@ -272,6 +277,7 @@ mod tests {
             let Some(crate::Action::Analyze(opts)) = args.command else {
                 panic!()
             };
+            assert_eq!(opts.detector, crate::detect::Kind::Rfdetr);
             assert_eq!(opts.batch_size, expected);
             assert_eq!(opts.quiet, quiet);
         }
@@ -281,6 +287,9 @@ mod tests {
     fn command_lines() {
         for args in [
             "analyze folder --no-open",
+            "analyze folder --backend coreml --detector rfdetr --bundle birds",
+            "analyze folder --detector faster",
+            "--backend coreml-gpu --detector mask photo.jpg",
             "review folder --no-open --bundle birds",
             "models install --encoder-only",
             "models update --offline",
@@ -299,6 +308,7 @@ mod tests {
         for args in [
             "analyze",
             "analyze x --batch-size 0",
+            "analyze x --detector unknown",
             "analyze x --place Utah --offline --online",
         ] {
             assert!(

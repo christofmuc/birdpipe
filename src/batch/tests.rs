@@ -139,3 +139,22 @@ fn missing_render_is_an_error_and_canceled_jobs_have_no_outputs() {
     let rows = table(&temp.0.join("evaluation.csv"));
     assert_eq!(rows[0]["render_error"], "Lightroom render missing");
 }
+
+#[test]
+fn jobs_preserve_detector_selection_and_default_to_mask() {
+    use crate::detect::Kind;
+    let mut job = json!({"mode":"standalone","backend":"coreml","photos":[]});
+    assert_eq!(
+        serde_json::from_value::<Job>(job.clone()).unwrap().detector,
+        Kind::Mask
+    );
+    for kind in [Kind::Mask, Kind::Rfdetr, Kind::Faster] {
+        job["detector"] = json!(kind);
+        assert_eq!(
+            serde_json::from_value::<Job>(job.clone()).unwrap().detector,
+            kind
+        );
+    }
+    job["detector"] = json!("unknown");
+    assert!(serde_json::from_value::<Job>(job).is_err());
+}

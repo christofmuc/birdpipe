@@ -22,7 +22,20 @@
     {
       "path": "mask.onnx",
       "size": 185675416,
-      "sha256": "37751b070f4127de10cd0fa86f55affa85fb81d7ae338e2f70310ba948e58169"
+      "sha256": "37751b070f4127de10cd0fa86f55affa85fb81d7ae338e2f70310ba948e58169",
+      "optional": true
+    },
+    {
+      "path": "mask-coreml.onnx",
+      "size": 185675960,
+      "sha256": "b9a94d3b2ebad56766b0b53eda9a6b777affc80e22213830ff26b830cf0a0459",
+      "optional": true
+    },
+    {
+      "path": "rfdetr-seg-small.onnx",
+      "size": 134792228,
+      "sha256": "53095dc848501ea13ba59e64c14d9cf2c356ed34a102a90bd4e67efc0dde497f",
+      "url": "https://huggingface.co/Troylink/rfdetr-seg-onnx/resolve/861cfb273b0892f60dff2464e0baa03f9d6cc182/rfdetr-seg-small.onnx"
     },
     {
       "path": "birds/bundle.json",

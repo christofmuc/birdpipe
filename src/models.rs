@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Clone, clap::Subcommand)]
 pub enum Action {
-    /// Import prepared assets and download missing public files
+    /// Download BioCLIP and RF-DETR. Add --from to import prepared bundles
     Install(Install),
     /// Repair files to match this Birdpipe release
     Update(Install),
@@ -20,7 +20,7 @@ pub enum Action {
 
 #[derive(Clone, clap::Args)]
 pub struct Options {
-    /// Root containing models/, birds/ and mask.onnx
+    /// Root containing models/, birds/ and detector graphs
     #[arg(long)]
     pub model_dir: Option<PathBuf>,
     /// Default to CUDA16 with a detected Windows CUDA stack, otherwise CPU
@@ -31,7 +31,7 @@ pub struct Options {
 pub struct Install {
     #[command(flatten)]
     opts: Options,
-    /// Prepared asset directory (local files take precedence over downloads)
+    /// Directory containing pinned birds/ bundles and optional local model files
     #[arg(long)]
     from: Option<PathBuf>,
     /// Install just the public BioCLIP encoder
@@ -53,6 +53,8 @@ struct Asset {
     size: u64,
     sha256: String,
     url: Option<String>,
+    #[serde(default)]
+    optional: bool,
 }
 impl Asset {
     fn dest(&self, l: &Layout) -> PathBuf {
@@ -180,9 +182,23 @@ impl Asset {
     }
 }
 
-fn files(backend: Backend, encoder_only: bool) -> Result<Vec<Asset>> {
+fn manifest() -> Result<Manifest> {
     let m: Manifest = serde_json::from_str(include_str!("../models.json"))?;
     ensure!(m.version == 1, "Unknown asset manifest");
+    Ok(m)
+}
+
+pub fn pinned_hash(path: &str) -> Result<String> {
+    manifest()?
+        .files
+        .into_iter()
+        .find(|a| a.path == path)
+        .map(|a| a.sha256)
+        .with_context(|| format!("Missing model pin for {path}"))
+}
+
+fn files(backend: Backend, encoder_only: bool) -> Result<Vec<Asset>> {
+    let m = manifest()?;
     let prefix = if backend == Backend::Cuda16 {
         "models/fp16/"
     } else {
@@ -190,6 +206,7 @@ fn files(backend: Backend, encoder_only: bool) -> Result<Vec<Asset>> {
     };
     Ok(m.files
         .into_iter()
+        .filter(|a| !a.optional)
         .filter(|a| a.path.starts_with(prefix) || (!encoder_only && !a.path.starts_with("models/")))
         .collect())
 }
@@ -269,6 +286,15 @@ pub fn doctor(opts: Options) -> Result<()> {
     models
 }
 
+fn install_files(backend: Backend, encoder_only: bool, import: bool) -> Result<Vec<Asset>> {
+    let mut assets = files(backend, encoder_only)?;
+    if !import {
+        // A public download must not depend on unpublished label bundles.
+        assets.retain(|asset| asset.url.is_some());
+    }
+    Ok(assets)
+}
+
 pub fn run(action: Action) -> Result<()> {
     match action {
         Action::Status(opts) => {
@@ -281,29 +307,77 @@ pub fn run(action: Action) -> Result<()> {
             eprintln!("Backend {b:?}");
             prepare(
                 &l,
-                b,
+                install_files(b, i.encoder_only, i.from.is_some())?,
                 i.from.as_deref(),
-                i.encoder_only,
                 !i.offline,
                 true,
                 false,
-            )
+            )?;
+            if !i.encoder_only && i.from.is_none() {
+                eprintln!(
+                    "BioCLIP and RF-DETR ready. Species bundles are separate. Use models install --from <prepared-assets> or analyze --bundle <directory>."
+                );
+            }
+            Ok(())
         }
     }
 }
 
+pub fn prepare_analysis(
+    layout: &Layout,
+    backend: Backend,
+    detector: crate::detect::Kind,
+    custom_bundle: bool,
+    download: bool,
+    quiet: bool,
+) -> Result<()> {
+    let (graph, _) = detector.graph(&layout.detector, backend)?;
+    let mut assets = files(backend, true)?;
+    if custom_bundle {
+        // The worker verifies vectors against the user-supplied bundle manifest.
+        ensure!(
+            layout.bundle.join("bundle.json").is_file()
+                && layout.bundle.join("vectors.f32").is_file(),
+            "Missing bundle.json or vectors.f32 in {}",
+            layout.bundle.display()
+        );
+    } else {
+        assets.extend(
+            manifest()?
+                .files
+                .into_iter()
+                .filter(|a| a.path.starts_with("birds/") && !a.optional),
+        );
+    }
+    if detector == crate::detect::Kind::Faster {
+        // Faster R-CNN is a local export without an installer entry.
+        ensure!(
+            graph.is_file(),
+            "Missing {}. See DETECTION.md",
+            graph.display()
+        );
+    } else {
+        assets.push(
+            manifest()?
+                .files
+                .into_iter()
+                .find(|a| a.dest(layout) == graph)
+                .with_context(|| format!("Missing detector pin for {}", graph.display()))?,
+        );
+    }
+    prepare(layout, assets, None, download, false, quiet)
+}
+
 // Inference verifies the graphs again when starting a worker. Avoid rereading
 // gigabytes on every warm invocation. Explicit installs always verify all files.
-pub fn prepare(
+fn prepare(
     l: &Layout,
-    b: Backend,
+    assets: Vec<Asset>,
     from: Option<&Path>,
-    encoder_only: bool,
     download: bool,
     verify_all: bool,
     quiet: bool,
 ) -> Result<()> {
-    let assets = files(b, encoder_only)?;
     let ready = |a: &Asset| {
         let p = a.dest(l);
         if verify_all || a.path.ends_with("bundle.json") {
@@ -339,17 +413,25 @@ pub fn prepare(
         }
         pending.push((a, dest, source));
     }
-    ensure!(
-        missing.is_empty(),
-        "Missing or invalid: {}. Run birdpipe models install --from <prepared-assets> with the same model options. See SETUP.md",
-        missing.join(", ")
-    );
+    if !missing.is_empty() {
+        let hint = if missing.iter().any(|name| name.starts_with("birds/")) {
+            "Import prepared bundles with birdpipe models install --from <prepared-assets> or use analyze --bundle <directory>."
+        } else if missing.iter().any(|name| name.starts_with("mask")) {
+            "Prepare the selected Mask R-CNN graph as described in DETECTION.md."
+        } else {
+            "Run birdpipe models install with the same backend and model directory."
+        };
+        anyhow::bail!(
+            "Missing or invalid: {}. {hint} See SETUP.md",
+            missing.join(", ")
+        );
+    }
     for (a, dest, src) in pending {
         a.install(&dest, src.as_deref(), quiet)
             .with_context(|| format!("Installing {}", dest.display()))?;
     }
     if !quiet {
-        eprintln!("Model files ready at {}", l.models.display());
+        eprintln!("Encoder directory: {}", l.models.display());
     }
     Ok(())
 }
@@ -360,13 +442,27 @@ mod tests {
     use sha2::{Digest, Sha256};
     #[test]
     fn manifest_matches_inference() -> Result<()> {
-        for (backend, len) in [(Backend::Cpu, 2), (Backend::Cuda, 2), (Backend::Cuda16, 1)] {
+        assert_eq!(pinned_hash("mask-coreml.onnx")?.len(), 64);
+        assert_eq!(pinned_hash("rfdetr-seg-small.onnx")?.len(), 64);
+        for (backend, len) in [
+            (Backend::Cpu, 2),
+            (Backend::Coreml, 2),
+            (Backend::CoremlGpu, 2),
+            (Backend::Cuda, 2),
+            (Backend::Cuda16, 1),
+        ] {
             let assets = files(backend, false)?;
             assert_eq!(assets.len(), len + 5);
+            assert!(assets.iter().all(|a| !a.optional));
             for a in &assets {
                 assert_eq!(a.sha256.len(), 64);
-                if a.path == "mask.onnx" {
-                    assert_eq!(a.sha256, crate::detect::Kind::Mask.hash());
+                if a.path == "rfdetr-seg-small.onnx" {
+                    assert_eq!(
+                        a.sha256,
+                        crate::detect::Kind::Rfdetr
+                            .graph(Path::new("."), backend)?
+                            .1
+                    );
                 }
                 if a.path.starts_with("models/") {
                     assert_eq!(
@@ -384,6 +480,65 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn public_install_includes_only_the_encoder_and_default_detector() -> Result<()> {
+        for backend in [
+            Backend::Cpu,
+            Backend::Coreml,
+            Backend::CoremlGpu,
+            Backend::Cuda,
+            Backend::Cuda16,
+        ] {
+            let public = install_files(backend, false, false)?;
+            let encoder = install_files(backend, true, false)?;
+            assert!(encoder.iter().all(|a| a.path.starts_with("models/")));
+            assert_eq!(public.len(), encoder.len() + 1);
+            assert!(public.iter().all(|a| {
+                a.url
+                    .as_deref()
+                    .is_some_and(|url| url.starts_with("https://"))
+            }));
+            assert!(public.iter().any(|a| a.path == "rfdetr-seg-small.onnx"));
+            let full = install_files(backend, false, true)?;
+            assert_eq!(
+                full.iter().filter(|a| a.path.starts_with("birds/")).count(),
+                4
+            );
+            assert!(!full.iter().any(|a| a.path.starts_with("mask")));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn offline_analysis_checks_only_the_selected_detector() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("birdpipe-preflight-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let layout = Layout::load(Some(&root), true)?;
+        for (detector, wanted, unwanted) in [
+            (
+                crate::detect::Kind::Mask,
+                "mask.onnx",
+                "rfdetr-seg-small.onnx",
+            ),
+            (
+                crate::detect::Kind::Rfdetr,
+                "rfdetr-seg-small.onnx",
+                "mask.onnx",
+            ),
+        ] {
+            let error = prepare_analysis(&layout, Backend::Coreml, detector, false, false, true)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(wanted) && !error.contains(unwanted),
+                "{error}"
+            );
+            assert!(error.contains("birds/bundle.json"), "{error}");
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn resume_restart_verify_and_preserve_existing() -> Result<()> {
         let root = std::env::temp_dir().join(format!("birdpipe-install-{}", std::process::id()));
         fs::create_dir_all(&root)?;
@@ -394,6 +549,7 @@ mod tests {
             size: 6,
             sha256: format!("{:x}", Sha256::digest(b"abcdef")),
             url: None,
+            optional: false,
         };
         assert!(a.receive(&part, 0, 200, None, &b"abc"[..], true).is_err());
         assert!(

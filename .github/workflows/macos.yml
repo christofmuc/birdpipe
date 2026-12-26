@@ -1,12 +1,23 @@
 name: macOS engine
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['v[0-9]*']
+  pull_request:
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   engine:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - run: cargo build --locked --bins
       - run: cargo test --locked --bin birdpipe
       - name: Load the pinned Apple silicon ONNX Runtime without models
@@ -26,3 +37,19 @@ jobs:
           target/debug/birdpipe --batch "$batch"
           test "$(cat "$batch/processed.txt")" = 0
           grep -q preview-error "$batch/../evaluation.csv"
+
+      - name: Build optimized binaries for the release
+        if: inputs.package
+        run: cargo build --locked --release --bins
+
+      - name: Package release binaries
+        if: inputs.package
+        run: python3 tools/package_release.py aarch64-apple-darwin
+      - name: Upload release archive
+        if: inputs.package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: birdpipe-macos
+          path: target/dist/birdpipe-macos-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0

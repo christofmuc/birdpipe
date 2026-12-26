@@ -8,10 +8,22 @@ Use 64-bit Rust 1.91 or later. Run `cargo test --locked --release` for model-fre
 
 ### Standalone setup
 
-Build the release binary and use its full path or put it on PATH. Install [ONNX Runtime](#onnx-runtime-1320) and set `ORT_DYLIB_PATH`. The installer manages the models only.
+Extract a [release archive](https://github.com/christofmuc/birdpipe/releases) or build the binary. Use its full path or put it on PATH. Install [ONNX Runtime](#onnx-runtime-1320) and set `ORT_DYLIB_PATH`. The installer manages the models only.
 
-1. Prepare [the mask detector](DETECTION.md#prepare-detector-assets-once) and both text bundles using the instructions below, or copy a matching prepared set from your own machine. The source directory must contain `mask.onnx`, `birds/{bundle.json,vectors.f32}` and `birds/nonbirds/{bundle.json,vectors.f32}`. See [redistribution status](DISTRIBUTION.md).
-2. Import these assets, download the matching encoder, and check the installation.
+#### Files for a Python-free installation
+
+The default `analyze` detector is [RF-DETR Seg Small](DETECTION.md#rf-detr-seg-small). The published ONNX export runs directly. No TorchVision checkpoint, Mask R-CNN graph or Core ML conversion is required.
+
+| Component | Files | How to obtain them |
+| --- | --- | --- |
+| Birdpipe | `birdpipe` or `birdpipe.exe` | Download a matching release archive or build with Rust. |
+| ONNX Runtime 1.32.0 | Platform library and supporting files | Download the [Microsoft archive](#onnx-runtime-1320) separately. |
+| BioCLIP 2.5 Huge | `models/fp32/encoder.onnx` and `encoder.weights` (2.53 GB), or `models/fp16/encoder.onnx` (1.26 GB) for CUDA16 | Automatic download. |
+| RF-DETR Seg Small | `rfdetr-seg-small.onnx` (135 MB) | Automatic download. |
+| Bird labels and vectors | `birds/bundle.json` and `birds/vectors.f32` (45 MB) | Requires a prepared copy. |
+| Non-bird labels and vectors | `birds/nonbirds/bundle.json` and `birds/nonbirds/vectors.f32` (54 MB) | Requires a prepared copy for the pinned setup. Optional with an explicit custom bundle. |
+
+Run `birdpipe models install` to fetch the public files alone. This works before you have the text bundles. For a full install, put the four pinned bundle files under `./assets/birds` as shown above and run the following. The installer reuses valid cached files. See [redistribution status](DISTRIBUTION.md).
 
 ```sh
 birdpipe models install --from ./assets
@@ -20,7 +32,7 @@ birdpipe analyze ./photos --recursive --output ./results --no-open
 birdpipe review ./results
 ```
 
-The installer uses the embedded [versioned manifest](models.json). Only the encoder currently has public URLs. Each file must match its pinned size and SHA-256, including local imports. Locally regenerated files can differ across toolchains. Use the low-level commands for custom bundles. The installer checks for missing local inputs before fetching large files. It stages each file next to its destination and publishes it only after verification. Rerun the same command after an interruption to resume when the server supports ranges.
+The installer uses the embedded [versioned manifest](models.json). Both `models status` and `doctor` check the complete default set, including both pinned bundles. Each file must match its pinned size and SHA-256, including local imports. Locally regenerated files can differ across toolchains. For a trusted custom bundle pass `analyze --bundle DIR`. This replaces release bundle pins with the supplied manifest and its vector checksum. A compatible `nonbirds` subdirectory enables non-bird checks. With `--from`, the installer checks for missing local inputs before fetching large files. It stages each file next to its destination and publishes it only after verification. Rerun the same command after an interruption to resume when the server supports ranges.
 
 - `birdpipe models install --encoder-only --backend cpu` downloads just the FP32 graph and external weights (2.53 GB). CUDA also uses FP32. CUDA16 uses FP16 (1.26 GB). Set the same backend for analysis. Without a flag Birdpipe looks for Windows NVIDIA driver, CUDA, cuDNN and provider DLLs and selects CUDA16 when detected, CPU otherwise. Detection checks files, not GPU compatibility. Use `--backend cpu` if GPU initialization fails.
 - `birdpipe models status` hashes the selected files offline. `birdpipe doctor` also loads the runtime and checks its version. Neither runs inference.
@@ -39,7 +51,7 @@ Install the native shared library from [Microsoft's 1.32.0 release](https://gith
 | Windows x64, NVIDIA CUDA 12 | [Windows GPU](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-gpu_cuda12-1.32.0.zip) | `lib/onnxruntime.dll` |
 | Apple silicon, CPU | [macOS arm64](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz) | `lib/libonnxruntime.dylib` |
 
-Keep the runtime and provider libraries together from the same package. For the tested Windows GPU build, put CUDA 12 and cuDNN 9 libraries on PATH. CPU and CUDA inference have been tested on Windows x64. macOS inference still needs validation.
+Keep the runtime and provider libraries together from the same package. For the tested Windows GPU build, put CUDA 12 and cuDNN 9 libraries on PATH. CPU and CUDA inference have been tested on Windows x64. For macOS detector acceleration, see the Core ML options below.
 
 **Upgrading an existing installation.** Extract the archive to a fresh directory, point `ORT_DYLIB_PATH` or the [desktop batch configuration](REVIEW.md#desktop-batches) at the new library, and start a new process. Verify `onnxruntime_version` in the report. Keep your existing BioCLIP encoder, species bundle and original `mask.onnx` or `faster.onnx`. Older converted detector files are ignored. If you only have converted files, [export the original detector](DETECTION.md#prepare-detector-assets-once). See the [runtime comparison](DETECTION.md#runtime-and-detector-compatibility).
 
@@ -52,6 +64,35 @@ $env:ORT_DYLIB_PATH = 'C:\opt\onnxruntime-win-x64-gpu_cuda12-1.32.0\lib\onnxrunt
 ```
 
 Choose `cuda` for FP32 CUDA, `cuda16` for FP16 CUDA or `cpu` (default) for the FP32 fallback. A failed CUDA provider registration is reported explicitly. All inputs share one batch, so split large collections to limit memory use. Standard output contains JSON with the revisions, timings and ordered suggestions for each file. Use `--models DIR` and `--bundle DIR` to reuse caches elsewhere.
+
+### Core ML detection on macOS
+
+Use `--backend coreml` to let Core ML choose among CPU, GPU and Neural Engine, or `--backend coreml-gpu` to restrict it to CPU and GPU. Both options use the same FP32 assets as the CPU backend. They apply to the detector only. BioCLIP stays on CPU. The default on Mac remains CPU.
+
+With the Apple silicon runtime above and prepared assets in place, use a fresh report directory for each run.
+
+```sh
+export ORT_DYLIB_PATH="$PWD/assets/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib"
+target/release/birdpipe --backend coreml --detector mask --recovery-threshold 0.15 --report reports/coreml-test examples/costa-rica-02.jpg
+```
+
+The same backend flags work with `analyze` using the pinned bundles. The low-level command requires `--detector` for either Core ML mode. Use a runtime with the Core ML execution provider and macOS 12 or later for ML Program support. Only supported graph sections with static input shapes are eligible. ONNX Runtime handles the rest on CPU. The backend name records the requested policy. Actual device placement is up to Core ML.
+
+#### Optional GPU box head for Mask R-CNN
+
+This optional optimization runs locally after model setup. It requires the original detector and a source checkout matching your Birdpipe release. No additional model download is needed. From the repository root, use Python 3.12 for the one-time conversion.
+
+```sh
+python3.12 -m venv target/venv-coreml
+target/venv-coreml/bin/python -m pip install onnx==1.24.0
+target/venv-coreml/bin/python tools/prepare_coreml.py assets
+```
+
+Python is only needed for conversion. Both the script and Birdpipe use the optimized graph checksum from `models.json`. Birdpipe embeds the manifest at build time. Replace `assets` with the directory containing the pinned `mask.onnx` if needed. The script verifies the source and writes a separate `mask-coreml.onnx`. Keep both files. The installer and doctor check the original graph.
+
+Both Core ML modes select the sibling graph automatically when present and verify its SHA-256 before loading. Move it out of the directory to return to the original graph. CPU and CUDA always use the original. Check `detector_sha256` in the report to see which graph ran.
+
+The original box head processes a variable number of proposals. The optimized graph pads the pooled features to the existing 1,000-proposal maximum so Core ML can compile the four convolutions with static shapes. It discards the extra rows before prediction. Device precision can change scores or detections near thresholds. Use `coreml-gpu` to exclude the Neural Engine when checking GPU performance.
 
 ## Encoder cache
 
@@ -120,6 +161,15 @@ $env:CUDA_CACHE_MAXSIZE = '1073741824'
 
 ### Repeated detection jobs
 
+`birdpipe analyze` uses the background worker automatically. Each run needs a fresh output directory. With a local encoder and developer-built bundle, run these commands from the repository root after setting `ORT_DYLIB_PATH`.
+
+```sh
+target/release/birdpipe analyze examples/costa-rica-02.jpg --model-dir assets --bundle assets/birds --backend coreml --detector rfdetr --no-open --output reports/rf-first
+target/release/birdpipe analyze examples/costa-rica-02.jpg --model-dir assets --bundle assets/birds --backend coreml --detector rfdetr --no-open --output reports/rf-repeat
+```
+
+Omit `--bundle` for the pinned release bundles. By default, analysis downloads the pinned RF-DETR graph if missing unless you specify `--offline`. No Mask R-CNN graph is needed. The optional `--detector mask` and box-only `--detector faster` require local detector files. Compare `000001/report/results.json` in the two outputs. A warm repeat has the same `worker_pid` and `worker_reused: true`.
+
 For a sequence of local `--manifest` jobs with `--detector` and a new `--report` directory per job, add `--worker-dir DIR` to each command. Use a private local directory writable only by your account. Without this option the CLI exits after one job. Standalone overlays are available in one-shot mode.
 
 A background Birdpipe process loads and verifies models once. Clients submit paths through local files, wait for their own report and receive JSON on stdout. Jobs using the same worker run in order of lock acquisition. Each request loads its own manifest and occurrence data and computes burst groups within that request. Changing the backend, detector settings, runtime, model paths or asset modification times can start a separate worker. Each worker exits after 300 idle seconds by default. Set `--idle-seconds N` consistently across jobs to change the timeout. An active job can run longer than the timeout.
@@ -141,3 +191,12 @@ The current 12,952 candidates cover every mammal in the pinned taxonomy plus one
 For the whole frame and each original padded crop, subtract the strongest bird logit from the strongest non-bird logit before any geographic adjustment. A margin of at least 2.0 withholds the bird suggestion. This initial threshold is experimental. It does not measure a calibrated probability. Blank frames, vehicles and other subjects outside the taxonomy may still return bird names.
 
 A rejected result has non_bird.rejected set to true, a null suggestion, suggestion_source set to non_bird and the likely_non_bird review reason. Use the non_bird object for candidate, group, margin and threshold. Both visual and weighted bird rankings remain in JSON for analysis. Independent region decisions preserve other subjects in mixed scenes. Rejected frames or single crops cannot vote in a burst.
+
+
+## Publishing CLI binaries
+
+Push a version tag such as `v0.1.0` on the intended commit to trigger the [release workflow](.github/workflows/release.yml). Use a version matching `Cargo.toml`. Tags beginning with `v` and a digit trigger publication. A hyphen in the tag marks a prerelease, for example `v0.1.0-rc.1`.
+
+Both platform workflows must pass before GitHub publishes the release. They stage `birdpipe-macos-arm64.tar.gz` and `birdpipe-windows-x64.zip` as Actions artifacts. A separate job with contents write permission attaches both archives and `SHA256SUMS` to a new GitHub Release. Existing releases are never overwritten. Ordinary branch pushes and pull requests run the checks without publishing.
+
+The archives contain unsigned optimized executables, guides, model pins and license notices. They exclude ONNX Runtime, model weights, species bundles and sample photos. Verify the archive against the published checksums before extracting it. On macOS use `shasum -a 256 birdpipe-macos-arm64.tar.gz`. On Windows use `Get-FileHash birdpipe-windows-x64.zip -Algorithm SHA256`.

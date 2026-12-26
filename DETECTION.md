@@ -1,6 +1,6 @@
 # Locating and isolating birds
 
-[Birdpipe](README.md) can locate individual subjects before classification. Each photo retains its own top five. Each region has separate rankings from padded pixels, a shadow lift when useful, and a soft mask when available. Choose `mask` for instance segmentation or `faster` for a box-only comparison.
+[Birdpipe](README.md) can locate individual subjects before classification. Each photo retains its own top five. Each region has separate rankings from padded pixels, a shadow lift when useful, and a soft mask when available. Choose `mask` for Mask R-CNN, `rfdetr` for RF-DETR Seg Small, or `faster` for a box-only comparison.
 
 ## Run
 
@@ -31,7 +31,7 @@ Both checkpoints are torchvision ResNet-50 FPN V2 COCO_V1 weights. The [exporter
 
 ## Runtime and detector compatibility
 
-Use [ONNX Runtime 1.32.0](SETUP.md#onnx-runtime-1320) with the original opset 17 detector on every backend. Choose `mask.onnx` for Mask R-CNN or `faster.onnx` for Faster R-CNN. Birdpipe verifies the original graph hash even when legacy converted files remain in the same folder. Reports record the loaded `onnxruntime_version` and `detector_sha256`.
+For the standard TorchVision graphs, use [ONNX Runtime 1.32.0](SETUP.md#onnx-runtime-1320) with the original opset 17 detector on every backend. Choose `mask.onnx` for Mask R-CNN or `faster.onnx` for Faster R-CNN. The [optional Core ML graph](SETUP.md#optional-gpu-box-head-for-mask-r-cnn) takes precedence for Mask R-CNN on Core ML. Birdpipe verifies the selected graph hash and ignores legacy CUDA conversions. Reports record the loaded `onnxruntime_version` and `detector_sha256`.
 
 Earlier releases converted the graph to opset 15 because ONNX Runtime 1.22.0 executed the original RoiAlign nodes on the CPU. The [1.32.0 CUDA kernels](https://github.com/microsoft/onnxruntime/blob/v1.32.0/docs/OperatorKernels.md) support the original operator. In a separate profile of three passes over a single Mask R-CNN tile, all 24 original RoiAlign calls ran on CUDA with 1.32.0. All 24 ran on the CPU with 1.22.0. The converter and its one-thread session override have been retired.
 
@@ -99,3 +99,41 @@ On _DSC2384, the original foot-only grebe case, neither model passed 0.5. Mask R
 Mask R-CNN is the more promising starting point on this subset. Across its 23 regions, masking changed 18 ordered top fives and two winners. On _DSC2385 it changed New Zealand grebe to Little grebe. In the flock it changed Imperial shag to Galapagos shearwater. Shadow lifting changed four of eight ordered lists and no winners. Padded crops disagreed with the whole-frame winner on three regions. The annotations measure localization only. Keep the alternatives for review.
 
 The CPU FP32 single-view smoke test returned Chilean Skua for both birds. The original seven-image whole-frame CUDA FP16 parity test still matched all five IDs per photo.
+
+
+## RF-DETR Seg Small
+
+The default `birdpipe analyze` workflow uses RF-DETR Seg Small with automatic worker reuse. Run `birdpipe models install` to prefetch the detector and BioCLIP, or let analysis download them on first use. Choose `--detector mask` to use a local Mask R-CNN graph. For the low-level command or offline use, download the [community ONNX export](https://huggingface.co/Troylink/rfdetr-seg-onnx/tree/861cfb273b0892f60dff2464e0baa03f9d6cc182) of [Roboflow's model](https://huggingface.co/Roboflow/rf-detr-seg-small) separately. Birdpipe checks its SHA-256 against [models.json](models.json). No Python export is needed for this detector.
+
+With the encoder, species bundle and runtime configured as in [SETUP.md](SETUP.md), run from the project root on Apple silicon. Use new output directories. Both commands use the same threshold, tile layout and recovery settings.
+
+```sh
+curl -fL --create-dirs https://huggingface.co/Troylink/rfdetr-seg-onnx/resolve/861cfb273b0892f60dff2464e0baa03f9d6cc182/rfdetr-seg-small.onnx -o assets/rfdetr-seg-small.onnx
+cargo build --locked --release
+target/release/birdpipe --backend coreml --detector mask --recovery-threshold 0.15 --report reports/six-mask examples/*.jpg
+target/release/birdpipe --backend coreml --detector rfdetr --recovery-threshold 0.15 --report reports/six-rfdetr examples/*.jpg
+```
+
+For isolated detector timings with the optimized Mask R-CNN graph present, set `ORT_DYLIB_PATH` and run the following command. The test measures each detector in sequence, excluding JPEG decoding, BioCLIP and report rendering. The first photo includes any first-inference costs.
+
+```sh
+cargo test --locked --release --bin birdpipe -- --ignored --exact detect::tests::benchmark_coreml_detectors --nocapture
+```
+
+Each RF-DETR window is stretched to 384×384 RGB and normalized using ImageNet channel statistics. Birdpipe applies sigmoid to COCO bird logits at index 16, projects normalized center boxes to the source tile, and bilinearly samples each window mask's logits on the clipped 28×28 region grid before applying sigmoid. Seam rejection and cross-tile suppression are shared with Mask R-CNN. Scores can differ in calibration. Region counts include tentative proposals and can overcount birds.
+
+### M1 Pro field example benchmark
+
+Single isolated run on the eight-core M1 Pro using ONNX Runtime 1.32.0, Core ML all compute units, optimized Mask R-CNN and the pinned RF-DETR Seg Small export. Both detectors scanned 300 windows. Times in seconds exclude graph loading.
+
+| Photo | Mask R-CNN | RF-DETR | Mask regions | RF regions |
+| --- | ---: | ---: | ---: | ---: |
+| Costa Rica 01 | 16.04 | 3.58 | 2 | 1 |
+| Costa Rica 02 | 15.49 | 3.55 | 1 | 2 |
+| Costa Rica 03 | 15.82 | 3.55 | 2 | 1 |
+| Namibia 01 | 16.64 | 3.45 | 2 | 1 |
+| Namibia 02 | 16.97 | 3.49 | 47 | 32 |
+| Zion Utah 01 | 7.18 | 1.58 | 2 | 2 |
+| Total | 88.14 | 19.20 | 56 | 39 |
+
+Detector session loading took 2.93 seconds for Mask R-CNN and 58.34 seconds for RF-DETR. The separate full reports took about 329 and 253 seconds respectively, including startup and BioCLIP. Some compilation overlapped the first full run. Both used the same local TreeOfLife precomputed vectors, which differ from the pinned CUDA bundle. The six primary species suggestions agreed. RF-DETR avoided the Costa Rica 03 leaf but missed visible birds in Namibia 02 (Mask R-CNN regions 28 and 39). These examples have no exhaustive ground truth.

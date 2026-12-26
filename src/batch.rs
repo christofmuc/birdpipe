@@ -23,6 +23,8 @@ struct Job {
     #[serde(default)]
     show_progress: bool,
     backend: String,
+    #[serde(default)]
+    detector: crate::detect::Kind,
     photos: Vec<Value>,
     #[serde(default)]
     trial: bool,
@@ -159,7 +161,9 @@ fn engine(dir: &Path, job: &Job, layout: &Layout) -> Result<()> {
             "--backend",
             &job.backend,
             "--detector",
-            "mask",
+            clap::ValueEnum::to_possible_value(&job.detector)
+                .unwrap()
+                .get_name(),
             "--recovery-threshold",
             "0.15",
         ])
@@ -169,7 +173,7 @@ fn engine(dir: &Path, job: &Job, layout: &Layout) -> Result<()> {
         .arg(dir.join("report"))
         .arg("--worker-dir")
         .arg(cache.join("Workers"));
-    if job.backend != "cpu" {
+    if matches!(job.backend.as_str(), "cuda" | "cuda16") {
         let cuda = &layout.cuda_cache;
         fs::create_dir_all(cuda)?;
         cmd.env("CUDA_CACHE_PATH", cuda)
@@ -317,7 +321,7 @@ fn process(dir: &Path, layout: Option<&Layout>) -> Result<()> {
     ensure!(
         (matches!(job.mode.as_str(), "embedded" | "lightroom")
             || (layout.is_some() && job.mode == "standalone"))
-            && matches!(job.backend.as_str(), "cuda16" | "cuda" | "cpu"),
+            && <crate::Backend as clap::ValueEnum>::from_str(&job.backend, false).is_ok(),
         "Unknown mode or backend"
     );
     ensure!(
