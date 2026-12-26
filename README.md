@@ -22,6 +22,8 @@ The report suggests a **Rufous-tailed hummingbird**. Switch from **Padded crop**
 
 ## What changes with place and season?
 
+Compare [region 29](https://christofmuc.github.io/birdpipe/#photo=5&region=29&view=crop) with [region 2](https://christofmuc.github.io/birdpipe/#photo=5&region=2&view=crop) in the Namibian tree. The **Visual support** bar shows a near tie in the first crop and a clear lead in the second. It stays fixed when you switch rankings so you can see what the image alone supports.
+
 [Open the hornbill in Namibia](https://christofmuc.github.io/birdpipe/#photo=1) and switch between **Visual only** and **Weighted** for the padded crop. With December observations from Namibia, the Northern red-billed hornbill’s score rises from 0.719 to 0.919. The Damara red-billed hornbill moves from third to second. Countrywide records can miss local differences, so check the bird’s features too.
 
 Use **All photos** to filter by place or month. The sample uses [GBIF observation counts](REVIEW.md#named-areas-without-gps) for Costa Rica in September (estimated), Namibia in December and the United States in May. It contains no GPS coordinates or exact capture dates.

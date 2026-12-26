@@ -29,6 +29,8 @@ The photo verdict summarizes the main subject and any additional species. **Need
 
 Select a region or the whole frame before accepting or rejecting an ID. The displayed ranking changes with the evidence image and geographic weighting. Compare the selected crop with its mask if the region looks incomplete. A high score can still describe the wrong subject.
 
+**Visual support** shows how the model divides its score between the two leading species and all remaining labels combined. The lead is the difference between the first two visual scores in percentage points. For example, 41% versus 27% gives a 14-point lead, with 32% left for other labels. Changing the evidence image updates the bar. Choosing **Weighted** leaves it unchanged so you can see how much the photograph alone supports the suggested ID. Even a wide lead can occur on a poor photograph.
+
 The colored dot and count beside a scientific name show [training coverage](#training-coverage). Red means under 100 labeled images, amber 100 to 999 and green at least 1,000. Missing counts leave the indicator blank. Underlined scientific names open English Wikipedia searches in a new tab. Optional [German names](#german-names-and-wikipedia) are searchable and appear alongside matching scientific names. These features leave model scores unchanged.
 
 ### Training coverage
@@ -204,7 +206,9 @@ The root has integer `version` 1, `backend`, `onnxruntime_version`, `model_revis
 | `review_reasons` | Manual queue reasons on photos and detailed warnings on individual regions |
 | `photo_fallback`, `report_image`, `overlay` | Optional fallback indication and generated asset paths |
 
-Every ranked label includes `id`, `scientific`, `common`, `score` and optional `occurrence` with `factor`, `reports` and `frequency`. Scores are relative ranking evidence. Region fields `original`, `masked`, `shadow` retain the visual ranking and `weighted`, `masked_weighted`, `shadow_weighted` contain the corresponding optional weighted ranking. A wider context has its own `suggestions` and `weighted`. A burst recommendation is advisory and never replaces an individual prediction.
+**Cosine similarity** in the JSON compares the image embedding for the selected view with a species label vector. It ranges from −1 to 1 and uses the original vectors without temperature scaling, softmax or place and month adjustments. A species keeps the same cosine in both rankings for that view, even when its position changes.
+
+Every ranked label includes `id`, `scientific`, `common`, `score`, `cosine_similarity` (absent in older reports) and optional `occurrence` with `factor`, `reports` and `frequency`. Scores are relative ranking evidence. Region fields `original`, `masked`, `shadow` retain the visual ranking and `weighted`, `masked_weighted`, `shadow_weighted` contain the corresponding optional weighted ranking. A wider context has its own `suggestions` and `weighted`. A burst recommendation is advisory and never replaces an individual prediction.
 
 ## Checks on local data
 

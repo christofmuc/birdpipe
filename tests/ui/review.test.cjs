@@ -57,6 +57,9 @@ async function open(t, taxonomy_revision = "fixture") {
   results[1].occurrence.place = "Costa Rica";
   results[1].metadata.month = 7;
   results[1].metadata.month_estimated = true;
+  results[1].regions[0].original = [{ ...first, score: 0.41 }, { ...second, score: 0.27 }];
+  results[1].regions[0].weighted = [{ ...second, score: 0.9 }, { ...first, score: 0.1 }];
+  results[1].regions[0].masked = [{ ...second, score: 0.2 }, { ...first, score: 0.2 }];
   const raw = JSON.stringify({ version: 1, results, taxonomy_revision });
   fs.writeFileSync(file("bundle.json"), JSON.stringify({taxonomy_revision, labels: [first, second]}));
   fs.writeFileSync(file("german.json"), JSON.stringify({names: {"Test beta": "Zweiter Vogel"}}));
@@ -102,6 +105,21 @@ async function open(t, taxonomy_revision = "fixture") {
     csvRows: () => fs.readFileSync(file("observations.csv"), "utf8").trim().split(/\r?\n/).slice(1),
     observations: () => read("observations.json").observations };
 }
+
+test("visual support uses all labels and stays visual when weighting changes the leader", async t => {
+  const { page, select } = await open(t);
+  await select(1);
+  const panel = page.locator("#visualMatch");
+  assert.match(await panel.innerText(), /14.0 points ahead/);
+  assert.deepEqual(await panel.locator(".share span").allTextContents(), ["41.0%", "27.0%", "32.0%"]);
+  assert.match(await panel.locator(".share.first").innerText(), /First bird/);
+  const initial = await panel.innerText();
+  await page.selectOption("#weight", "1");
+  assert.equal(await panel.innerText(), initial);
+  await page.selectOption("#variant", "1");
+  assert.match(await panel.innerText(), /Tied/);
+  assert.equal(await panel.locator(".share.rest span").innerText(), "60.0%");
+});
 
 test("filter by place or month without a capture date or coordinates", async t => {
   const { page } = await open(t);

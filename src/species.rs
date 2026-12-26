@@ -38,6 +38,7 @@ pub struct Suggestion<'a> {
     #[serde(flatten)]
     label: &'a Label,
     score: f32,
+    cosine_similarity: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     occurrence: Option<crate::input::Prior>,
 }
@@ -55,6 +56,7 @@ impl Suggestion<'_> {
 pub struct Competition<'a> {
     #[serde(flatten)]
     label: &'a Label,
+    cosine_similarity: f32,
     margin: f32,
     threshold: f32,
     rejected: bool,
@@ -161,7 +163,7 @@ impl Bundle {
             logits.iter().all(|(_, v)| v.is_finite()),
             "Non-finite logit"
         );
-        let visual = self.top_five(&mut logits, names);
+        let visual = self.top_five(&mut logits, names, image);
         // Compare raw visual logits. Bird-only softmax scores and geographic
         // boosts can both look compelling when the subject is not a bird.
         let competition = self.competitors.as_ref().map(|other| {
@@ -176,6 +178,7 @@ impl Bundle {
             let threshold = 2.0;
             Competition {
                 label: &other.manifest.labels[index],
+                cosine_similarity: other.cosine(index, image),
                 margin,
                 threshold,
                 rejected: margin >= threshold,
@@ -192,7 +195,7 @@ impl Bundle {
                 }
             }
         }
-        let weighted = matched.then(|| self.top_five(&mut logits, names));
+        let weighted = matched.then(|| self.top_five(&mut logits, names, image));
         Ok(Ranking {
             visual,
             weighted,
@@ -201,10 +204,18 @@ impl Bundle {
         })
     }
 
+    // Only measure returned candidates. Use the original vectors even when
+    // the ranking includes a place prior, and account for FP16 norm drift.
+    fn cosine(&self, index: usize, image: &[f32]) -> f32 {
+        let label = &self.vectors[index * DIM..(index + 1) * DIM];
+        (dot(label, image) / (dot(label, label) * dot(image, image)).sqrt()).clamp(-1., 1.)
+    }
+
     fn top_five(
         &self,
         logits: &mut [(usize, f32)],
         names: &HashMap<String, crate::input::Prior>,
+        image: &[f32],
     ) -> Vec<Suggestion<'_>> {
         logits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let max = logits[0].1;
@@ -216,6 +227,7 @@ impl Bundle {
                 label: &self.manifest.labels[i],
                 occurrence: names.get(&self.manifest.labels[i].scientific).copied(),
                 score: (v - max).exp() / sum,
+                cosine_similarity: self.cosine(i, image),
             })
             .collect()
     }
@@ -266,6 +278,8 @@ fn ranking_uses_all_labels_and_breaks_ties_in_bundle_order() {
         ["4", "0", "1", "2", "3"]
     );
     assert!((top[0].score - 1. / (1. + 5. * (-2f32).exp())).abs() < 1e-6);
+    assert_eq!(top[0].cosine_similarity, 1.);
+    assert_eq!(top[1].cosine_similarity, 0.);
     // A species outside the visual top five can move up without erasing any visual result.
     let mut image = vec![0.; DIM];
     image[2] = 1.;
@@ -283,7 +297,16 @@ fn ranking_uses_all_labels_and_breaks_ties_in_bundle_order() {
         .unwrap();
     assert_eq!(ranks.visual[0].id(), "0");
     assert!(ranks.visual.iter().all(|s| s.id() != "5"));
-    assert_eq!(ranks.weighted.unwrap()[0].id(), "5");
+    let weighted = ranks.weighted.unwrap();
+    assert_eq!(weighted[0].id(), "5");
+    assert_eq!(weighted[0].cosine_similarity, 0.);
+    // Near-unit embeddings need normalization even when the score saturates.
+    image[2] = 0.8;
+    image[0] = -0.6;
+    for v in &mut image {
+        *v *= 0.998;
+    }
+    assert!((bundle.cosine(4, &image) + 0.6).abs() < 1e-6);
 }
 
 #[test]
@@ -325,8 +348,10 @@ fn competition_is_visual_even_with_a_strong_place_prior() -> Result<()> {
     };
     let ranks = birds.rank(&image, &HashMap::from([("bird".to_string(), prior)]), 1.)?;
     assert_eq!(ranks.visual[0].score(), 1.);
+    assert_eq!(ranks.visual[0].cosine_similarity, 0.);
     let competition = ranks.competition.unwrap();
     assert!(competition.rejected);
+    assert_eq!(competition.cosine_similarity, 1.);
     assert_eq!(competition.margin, 10.);
     assert!(
         !birds
