@@ -6,9 +6,9 @@
 
 [![Birdpipe report with a close view of a red-billed hornbill in Namibia, the December ranking and three views of the bird](docs/images/report.jpg)](https://christofmuc.github.io/birdpipe/)
 
-**Explore three photos in your browser.** Find the hummingbird in Costa Rica, compare hornbill candidates in Namibia and look for the second bird over the cliffs of Zion. The [live report](https://christofmuc.github.io/birdpipe/) is read-only and needs no installation.
+**Explore six photos in your browser.** Compare [two views of a bird on a wire](https://christofmuc.github.io/birdpipe/#photo=3), find the hummingbird among the flowers and inspect [a tree full of birds in Namibia](https://christofmuc.github.io/birdpipe/#photo=5). Look for a second bird over the cliffs of Zion. The [live report](https://christofmuc.github.io/birdpipe/) is read-only and needs no installation.
 
-For offline use, [download the sample ZIP](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) (4.7 MB), extract it and open `birdpipe-sample/index.html`.
+For offline use, [download the sample ZIP](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) (16.1 MB), extract it and open `birdpipe-sample/index.html`.
 
 ## From a whole frame to a single bird
 
@@ -44,9 +44,17 @@ The green dot beside Northern red-billed hornbill counts 1,112 training images. 
 
 ## One tree, several possible species
 
-![Namibian tree with numbered detections, a highlighted finch candidate and multiple taxa in the verdict panel](docs/images/flock.jpg)
+[![Namibian tree with numbered detections, a highlighted finch candidate and multiple taxa in the verdict panel](docs/images/flock.jpg)](https://christofmuc.github.io/birdpipe/#photo=5)
 
-In [this tree in Namibia](examples/namibia-02.jpg), regions **5** and **15** both suggest a Red-headed finch. Region **8** suggests a Hawfinch. Would you record it on the strength of that silhouette? Select each region to inspect its evidence, or reveal the other detections to look for birds the summary left out.
+[Open the tree in Namibia](https://christofmuc.github.io/birdpipe/#photo=5). December observations change the leading padded-crop suggestion in **9 of 32 regions**. Select a region below and switch between **Visual only** and **Weighted** to see how the ranking changes. The photo verdict stays fixed while you compare.
+
+| Region | Visual leader | Weighted leader | Birdpipe verdict |
+| --- | --- | --- | --- |
+| [1](https://christofmuc.github.io/birdpipe/#photo=5&region=1&view=crop) | Yellow-winged pytilia · 0.454 | Red-headed finch · 0.891 | Red-headed finch |
+| [8](https://christofmuc.github.io/birdpipe/#photo=5&region=8&view=crop) | Hawfinch · 0.610 | Hawfinch · 0.570 | Unresolved |
+| [13](https://christofmuc.github.io/birdpipe/#photo=5&region=13&view=crop) | Spanish sparrow · 0.930 | House sparrow · 0.682 | *Passer* · species unresolved |
+
+The Hawfinch still leads its crop, but the mask disagrees and the December data has no matching record. Check **View crop** before deciding whether the silhouette is enough to identify the bird.
 
 You can accept one species and keep checking the others. Several boxes supporting the same species produce one observation for that photo. [Explore all six field examples](examples/README.md).
 
