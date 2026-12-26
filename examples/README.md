@@ -11,6 +11,8 @@ birdpipe review ./reports/examples
 
 The example files have no EXIF, GPS, capture times or embedded previews. The offline run uses visual evidence only. Birdpipe cannot infer the original capture season or automatically reconstruct the time between these photos. Compare the first two frames manually.
 
+The [live sample](https://christofmuc.github.io/birdpipe/) and [offline ZIP](../docs/birdpipe-sample.zip) add country and month separately for Costa Rica 03 (September, estimated), Namibia 01 (December) and Zion 01 (United States, May). They use [named areas](../REVIEW.md#named-areas-without-gps) with monthly GBIF counts. Select **Visual only** to compare with the offline commands above.
+
 | Photograph | What to look for |
 | --- | --- |
 | [Costa Rica 01](costa-rica-01.jpg) and [02](costa-rica-02.jpg) | **Pose sensitivity.** Look at the bird on the same wire in successive frames. How does a clearer view of the bill and throat change the top two flycatcher candidates? |

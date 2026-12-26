@@ -4,7 +4,7 @@
 
 [**Try the live report**](https://christofmuc.github.io/birdpipe/) · [Get Birdpipe for macOS or Windows](https://github.com/christofmuc/birdpipe/releases) · [Setup guide](SETUP.md#standalone-setup)
 
-[![Birdpipe report with a close view of a red-billed hornbill in Namibia, the Needs review queue and three views of the bird](docs/images/report.jpg)](https://christofmuc.github.io/birdpipe/)
+[![Birdpipe report with a close view of a red-billed hornbill in Namibia, the December ranking and three views of the bird](docs/images/report.jpg)](https://christofmuc.github.io/birdpipe/)
 
 **Explore three photos in your browser.** Find the hummingbird in Costa Rica, compare hornbill candidates in Namibia and look for the second bird over the cliffs of Zion. The [live report](https://christofmuc.github.io/birdpipe/) is read-only and needs no installation.
 
@@ -20,11 +20,17 @@ Look just below the purple flowers. Select the numbered box and choose **View cr
 
 The report suggests a **Rufous-tailed hummingbird**. Switch from **Padded crop** to **Soft mask** to see how much the background influences the ranking. Try **Shadow lift** to check details in dark plumage.
 
+## What changes with place and season?
+
+[Open the hornbill in Namibia](https://christofmuc.github.io/birdpipe/#photo=1) and switch between **Visual only** and **Weighted** for the padded crop. With December observations from Namibia, the Northern red-billed hornbill’s score rises from 0.719 to 0.919. The Damara red-billed hornbill moves from third to second. Countrywide records can miss local differences, so check the bird’s features too.
+
+Use **All photos** to filter by place or month. The sample uses [GBIF observation counts](REVIEW.md#named-areas-without-gps) for Costa Rica in September (estimated), Namibia in December and the United States in May. It contains no GPS coordinates or exact capture dates.
+
 ## How much training data did the classifier have?
 
 <img align="right" width="320" src="docs/images/coverage.jpg" alt="Five hornbill suggestions with scores and training counts ranging from 90 to 1,112 images">
 
-Which red-billed hornbill is hiding in the branches? The report flags this photo for review. The traffic lights show how often each species label appears in the classifier’s training catalog.
+Choose **Visual only** for the hornbill to see the ranking below. The traffic lights show how often each species label appears in the classifier’s training catalog.
 
 - 🟢 **1,000 or more** labeled images
 - 🟠 **100–999** labeled images

@@ -52,6 +52,11 @@ async function open(t, taxonomy_revision = "fixture") {
   const file = name => path.join(dir, name);
   const read = name => JSON.parse(fs.readFileSync(file(name)));
   const results = [photo("one", false), photo("two", true), photo("three", false)];
+  results[0].occurrence.place = "Namibia";
+  results[0].metadata.month = 7;
+  results[1].occurrence.place = "Costa Rica";
+  results[1].metadata.month = 7;
+  results[1].metadata.month_estimated = true;
   const raw = JSON.stringify({ version: 1, results, taxonomy_revision });
   fs.writeFileSync(file("bundle.json"), JSON.stringify({taxonomy_revision, labels: [first, second]}));
   fs.writeFileSync(file("german.json"), JSON.stringify({names: {"Test beta": "Zweiter Vogel"}}));
@@ -97,6 +102,20 @@ async function open(t, taxonomy_revision = "fixture") {
     csvRows: () => fs.readFileSync(file("observations.csv"), "utf8").trim().split(/\r?\n/).slice(1),
     observations: () => read("observations.json").observations };
 }
+
+test("filter by place or month without a capture date or coordinates", async t => {
+  const { page } = await open(t);
+  const filter = page.locator("#filter");
+  await filter.selectOption("place:Namibia");
+  assert.equal(await page.locator("#counter").innerText(), "1 / 1");
+  assert.match(await page.locator("#meta").innerText(), /Namibia · July/);
+  await filter.selectOption("month:7");
+  assert.equal(await page.locator(".thumb").count(), 2);
+  await page.locator("#next").click();
+  assert.match(await page.locator("#meta").innerText(), /Costa Rica · July \(estimated\)/);
+  await filter.selectOption("all");
+  assert.equal(await page.locator(".thumb").count(), 3);
+});
 
 test("correcting a genus, excluding a detection and rejecting frame taxa stay independent", async t => {
   const { page, select, button, saved, observations } = await open(t);

@@ -289,6 +289,8 @@ function thumbnail(x){
  if(!c.dataset.ready)thumbObserver.observe(c);
  return c
 }
+const monthNames=["","January","February","March","April","May","June","July","August","September","October","November","December"];
+const lookupMonth=m=>monthNames[m.month]+(m.month_estimated?" (estimated)":"");
 function filter(){
  list=photos.filter(filters.find(([id])=>id===$("filter").value)[2]);
  thumbObserver.disconnect();pendingThumbs.clear();
@@ -313,7 +315,9 @@ function show(frame){
  Array.from($("rail").children).forEach((el,i)=>el.setAttribute("aria-current",i===k));
  $("rail").children[k].scrollIntoView({block:"nearest",inline:"nearest"});
  verdict();unexpected();comparePrior();$("frameName").textContent=[name(p),prior(p)?.filename].filter(Boolean).join(" · ");const m=p.metadata;
- $("meta").textContent=[m.capture_time?m.capture_time.replace("T"," ")+(m.subsecond?"."+m.subsecond:""):"",p.width+" × "+p.height].filter(Boolean).join("  ·  ");
+ const time=m.capture_time?m.capture_time.replace("T"," ")+(m.subsecond?"."+m.subsecond:""):"";
+ const month=m.month && (m.month_estimated || !time || Number(time.slice(5,7))!==m.month) ? lookupMonth(m) : "";
+ $("meta").textContent=[p.occurrence.place,month,time,p.width+" × "+p.height].filter(Boolean).join("  ·  ");
  $("image").src=p.report_image;$("open").href=p.report_image;
  const burst=$("burst");burst.hidden=!p.burst;burst.replaceChildren();
  if(p.burst){
@@ -392,9 +396,9 @@ function select(region){
  options("variant",variants.map((v,i)=>[i,v[0]]));options("weight",x.weighted?[["2","Weighted"],["1","Visual only"]]:[["1","Visual only"]]);ranking();
  const details=$("details"),o=p.occurrence;details.replaceChildren();
  line(details,"Location and season",[o.place?"Manual place · "+o.place:null,human(o.status)+(o.source?" · "+o.source:""),o.revision,
- p.metadata.month?"Month "+p.metadata.month:null,
+ p.metadata.month?"Lookup month · "+lookupMonth(p.metadata):null,
  o.place&&x.weighted&&!x.non_bird?.rejected?"Visual leader: "+label((region?x.original:x.suggestions)[0])+" · Weighted leader: "+label(x.weighted[0]):null,
- o.coverage?"Monthly record share · 0.125× to 6×. Missing names retain support. "+o.coverage.month_total.toLocaleString()+" records this month across years.":o.place?"Monthly observation counts give a boost of up to 4×. They do not measure sighting probability.":null,
+ o.coverage?"Monthly record share · 0.125× to 6×. Missing names retain support. "+o.coverage.month_total.toLocaleString()+" records this month across years.":o.place&&x.weighted?"Monthly observation counts give a boost of up to 4×. They do not measure sighting probability.":null,
  o.checklists?o.checklists+" complete checklists within "+o.radius_km+" km of "+o.site.join(", "):null,
  o.checklists?"Frequency is the share of complete checklists reporting a species. Missing names get no boost.":o.factor?"Listed species receive a 2× multiplier. This list contains no reporting frequencies.":null],o.status==="available");
  if(p.burst)line(details,"Burst evidence",["Minimum scene similarity "+p.burst.min_scene_cosine.toFixed(3)+" · crop "+p.burst.min_subject_cosine.toFixed(3),...p.burst.votes.map(v=>{const f=photos.find(q=>q.photo_id===v.photo_id);return name(f)+" · "+label(f.suggestions[0])+" · "+score(v.score)})]);
@@ -450,6 +454,10 @@ const filters=[
  ["strong","Strong crop surprises",x=>x.surprises?.some(a=>a.strong_crop)],
  ...["geographic","seasonal"].map(k=>[k,k==="geographic"?"Geographic":"Seasonal",x=>x.surprises?.some(a=>a.kind===k)]),
  ["unresolved","Species unresolved",unresolved],["different","Label differences",different],["multiple","Multiple species",x=>x.verdict?.taxa.filter(t=>t.rank==="species").length>1],["diagnostics","All diagnostics",x=>(x.diagnostics??x.review_reasons).length],["burst","Bursts",x=>x.burst]];
+const places=[...new Set(photos.map(x=>x.occurrence.place).filter(Boolean))].sort();
+const months=[...new Set(photos.map(x=>x.metadata.month).filter(Boolean))].sort((a,b)=>a-b);
+for(const place of places)filters.push(["place:"+place,"Place · "+place,x=>x.occurrence.place===place]);
+for(const month of months)filters.push(["month:"+month,"Month · "+monthNames[month],x=>x.metadata.month===month]);
 /*EDITOR_SCRIPT*/
 options("filter",filters.map(([k,t,f])=>[k,t,photos.filter(f).length]).filter(a=>a[2]).map(([k,t,n])=>[k,t+" ("+n+")"]));
 $("filter").onchange=filter;$("variant").onchange=ranking;$("weight").onchange=ranking;
