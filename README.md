@@ -2,11 +2,13 @@
 
 **Find the birds in a shoot, check the field marks and keep a record of what you saw.** Birdpipe scans your photographs on your computer and opens a report in your browser. You decide which identifications to keep.
 
-[**Download the sample report**](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) · [Get Birdpipe for macOS or Windows](https://github.com/christofmuc/birdpipe/releases) · [Setup guide](SETUP.md#standalone-setup)
+[**Try the live report**](https://christofmuc.github.io/birdpipe/) · [Get Birdpipe for macOS or Windows](https://github.com/christofmuc/birdpipe/releases) · [Setup guide](SETUP.md#standalone-setup)
 
-[![Birdpipe report with a close view of a red-billed hornbill in Namibia, the Needs review queue and three views of the bird](docs/images/report.jpg)](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip)
+[![Birdpipe report with a close view of a red-billed hornbill in Namibia, the Needs review queue and three views of the bird](docs/images/report.jpg)](https://christofmuc.github.io/birdpipe/)
 
-**Try it without installing anything.** Unzip the [sample report](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) (4.7 MB) and open `birdpipe-sample/index.html`. Find the hummingbird in Costa Rica, compare the hornbills in Namibia and look for the second bird over the cliffs of Zion. The report works offline.
+**Explore three photos in your browser.** Find the hummingbird in Costa Rica, compare hornbill candidates in Namibia and look for the second bird over the cliffs of Zion. The [live report](https://christofmuc.github.io/birdpipe/) is read-only and needs no installation.
+
+For offline use, [download the sample ZIP](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip) (4.7 MB), extract it and open `birdpipe-sample/index.html`.
 
 ## From a whole frame to a single bird
 
@@ -44,7 +46,7 @@ You can accept one species and keep checking the others. Several boxes supportin
 
 ## Draw a box, correct an ID, leave a note
 
-The HTML report is read-only. To try editing, [download Birdpipe](https://github.com/christofmuc/birdpipe/releases) and put the binary on your PATH. Run this command from the folder containing `birdpipe-sample`. Reviewing existing results needs no models or Python.
+To save your own decisions, [download and extract the sample ZIP](https://github.com/christofmuc/birdpipe/raw/main/docs/birdpipe-sample.zip), then [download Birdpipe](https://github.com/christofmuc/birdpipe/releases) and put the binary on your PATH. Run this command from the folder containing `birdpipe-sample`. Reviewing existing results needs no models or Python.
 
 ```sh
 birdpipe review ./birdpipe-sample
