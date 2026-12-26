@@ -48,7 +48,7 @@ enum Backend {
 #[derive(Clone, clap::Subcommand)]
 enum Action {
     /// Analyze photos or folders and open a local HTML report
-    Analyze(analyze::Options),
+    Analyze(analyze::AnalyzeOptions),
     /// Edit an existing report locally without running inference
     Review(feedback::Options),
     /// Install or verify the pinned model files

@@ -9,7 +9,7 @@ use std::{
 };
 
 #[derive(Clone, clap::Args)]
-pub struct Options {
+pub struct AnalyzeOptions {
     /// JPEG, PNG or Nikon NEF files, or directories
     #[arg(required = true)]
     inputs: Vec<PathBuf>,
@@ -137,7 +137,7 @@ fn report_path(output: &Path, single: bool) -> PathBuf {
     }
 }
 
-pub fn run(opts: Options) -> Result<()> {
+pub fn run(opts: AnalyzeOptions) -> Result<()> {
     let mut files = Vec::new();
     for p in &opts.inputs {
         collect(&std::path::absolute(p)?, opts.recursive, &mut files)?;
@@ -281,6 +281,7 @@ mod tests {
     fn command_lines() {
         for args in [
             "analyze folder --no-open",
+            "review folder --no-open --bundle birds",
             "models install --encoder-only",
             "models update --offline",
             "doctor",
