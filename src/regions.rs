@@ -21,6 +21,7 @@ struct Classifier<'a> {
     half: bool,
     report: Option<&'a std::path::Path>,
     frame: usize,
+    archive: Option<crate::evidence::Scores>,
 }
 
 impl<'a> Classifier<'a> {
@@ -33,24 +34,32 @@ impl<'a> Classifier<'a> {
     ) -> Result<Vec<Ranking<'a>>> {
         let n = images.len();
         let mut batch = Vec::new();
+        let mut keys = Vec::new();
         for (kind, img) in images {
             let pixels = preprocess::append(img.into(), &mut batch);
             if let Some(dir) = self.report {
                 let name = format!("views/{:04}-{region}-{kind}.png", self.frame);
                 pixels.save(dir.join(&name))?;
                 views[kind] = json!(name);
+                keys.push(name);
             }
         }
         let reduced = self
             .half
             .then(|| batch.iter().copied().map(f16::from_f32).collect::<Vec<_>>());
-        encode(self.session, n, &batch, reduced.as_deref())?
+        let ranks = encode(self.session, n, &batch, reduced.as_deref())?
             .chunks_exact(DIM)
             .map(|vector| {
                 self.bundle
                     .rank(vector, &occurrence.names, occurrence.missing_factor())
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        if let Some(scores) = &mut self.archive {
+            for (key, rank) in keys.into_iter().zip(&ranks) {
+                scores.push(key, rank)?;
+            }
+        }
+        Ok(ranks)
     }
 }
 
@@ -230,6 +239,11 @@ pub fn run(
         half: args.backend == Backend::Cuda16,
         report: args.report.as_deref(),
         frame: 0,
+        archive: args
+            .report
+            .as_deref()
+            .map(crate::evidence::Scores::create)
+            .transpose()?,
     };
     let mut results = Vec::new();
     if let Some(dir) = &args.overlays {
@@ -307,10 +321,15 @@ pub fn run(
         }
         producer.join().expect("detector thread panicked")
     })?;
-    let report = json!({"model_revision":REVISION,"non_bird_vectors_sha256":bundle.competitor_hash(),"taxonomy_revision":bundle.revision(),
+    let mut report = json!({"model_revision":REVISION,"non_bird_vectors_sha256":bundle.competitor_hash(),"taxonomy_revision":bundle.revision(),
         "backend":clap::ValueEnum::to_possible_value(&args.backend).unwrap().get_name(),
         "worker_pid":args.worker_dir.as_ref().map(|_| std::process::id()),"worker_reused":reused,"detector":args.detector,"detector_sha256":detector.hash,"threshold":args.threshold,"recovery_threshold":args.recovery_threshold,
         "tile_size":args.tile_size,"startup_ms":startup,"results":results});
+    if let Some(scores) = classifier.archive {
+        let dir = args.report.as_deref().context("Missing report directory")?;
+        report["evidence_sha256"] = json!(scores.finish(dir, bundle, photos, &report)?);
+        report["evidence_version"] = json!(1);
+    }
     let result = crate::review::finish(args, photos, &features, report);
     if let (Some(file), Some(path)) = (progress, counter) {
         drop(file);

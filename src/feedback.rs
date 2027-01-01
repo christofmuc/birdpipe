@@ -334,7 +334,7 @@ fn atomic(path: &Path, data: &[u8]) -> Result<()> {
     result.with_context(|| format!("Writing {}", path.display()))
 }
 
-fn directory(path: &Path) -> Result<PathBuf> {
+pub(crate) fn directory(path: &Path) -> Result<PathBuf> {
     let path = if path.is_file() {
         path.parent().context("Invalid report file")?
     } else {

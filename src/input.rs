@@ -205,7 +205,7 @@ pub struct Coverage {
     pub annual_total: u64,
     pub missing_factor: f32,
     #[serde(skip)]
-    annual: HashMap<String, u64>,
+    pub(crate) annual: HashMap<String, u64>,
 }
 
 impl Coverage {

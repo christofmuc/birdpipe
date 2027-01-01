@@ -3,6 +3,7 @@ mod batch;
 mod burst;
 mod crops;
 mod detect;
+mod evidence;
 mod feedback;
 mod input;
 mod models;
@@ -11,6 +12,7 @@ mod place;
 mod preprocess;
 mod preview;
 mod regions;
+mod replay;
 mod review;
 mod species;
 mod verdict;
@@ -53,6 +55,11 @@ enum Backend {
 enum Action {
     /// Analyze photos or folders and open a local HTML report
     Analyze(analyze::AnalyzeOptions),
+    /// Recompute photo verdicts from saved evidence without inference
+    #[command(visible_alias = "replay")]
+    Verdict(replay::Options),
+    /// Compare replayed verdicts with accepted observations or independent labels
+    Evaluate(replay::Evaluation),
     /// Edit an existing report locally without running inference
     Review(feedback::Options),
     /// Install or verify the pinned model files
@@ -215,6 +222,8 @@ fn main() -> Result<()> {
     if let Some(action) = args.command {
         return match action {
             Action::Analyze(opts) => analyze::run(opts),
+            Action::Verdict(opts) => replay::run(opts, None),
+            Action::Evaluate(opts) => replay::evaluate(opts),
             Action::Review(opts) => feedback::run(opts),
             Action::Models(action) => models::run(action),
             Action::Doctor(opts) => models::doctor(opts),

@@ -63,6 +63,8 @@ pub struct Competition<'a> {
 }
 
 pub struct Ranking<'a> {
+    /// Unweighted logits in bundle order, before either ranking is sorted.
+    pub logits: Vec<f32>,
     pub visual: Vec<Suggestion<'a>>,
     pub weighted: Option<Vec<Suggestion<'a>>>,
     pub vector: Vec<f32>,
@@ -86,6 +88,11 @@ impl Bundle {
             birds.competitors = Some(Box::new(negatives));
         }
         Ok(birds)
+    }
+
+    pub fn score_schema(&self) -> serde_json::Value {
+        serde_json::json!({"labels": self.manifest.labels, "logit_scale":self.manifest.logit_scale,
+            "vectors_sha256":self.manifest.vectors_sha256})
     }
 
     pub fn competitor_hash(&self) -> Option<&str> {
@@ -163,6 +170,7 @@ impl Bundle {
             logits.iter().all(|(_, v)| v.is_finite()),
             "Non-finite logit"
         );
+        let unsorted = logits.iter().map(|(_, v)| *v).collect();
         let visual = self.top_five(&mut logits, names, image);
         // Compare raw visual logits. Bird-only softmax scores and geographic
         // boosts can both look compelling when the subject is not a bird.
@@ -197,6 +205,7 @@ impl Bundle {
         }
         let weighted = matched.then(|| self.top_five(&mut logits, names, image));
         Ok(Ranking {
+            logits: unsorted,
             visual,
             weighted,
             vector: image.to_vec(),
@@ -269,10 +278,11 @@ fn ranking_uses_all_labels_and_breaks_ties_in_bundle_order() {
         vectors,
         competitors: None,
     };
-    let top = bundle
+    let ranks = bundle
         .rank(&bundle.vectors[4 * DIM..5 * DIM], &HashMap::new(), 1.)
-        .unwrap()
-        .visual;
+        .unwrap();
+    assert_eq!(ranks.logits, [0., 0., 0., 0., 2., 0.]);
+    let top = ranks.visual;
     assert_eq!(
         top.iter().map(|x| x.label.id.as_str()).collect::<Vec<_>>(),
         ["4", "0", "1", "2", "3"]

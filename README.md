@@ -89,6 +89,18 @@ birdpipe review ./results
 
 Photos stay on your computer. You can [add local and seasonal context](REVIEW.md#seasonal-evidence) or [compare neighboring frames](REVIEW.md#burst-rules). Online place lookup is optional. Treat reports as private because they can include photo copies and GPS coordinates.
 
+## Replay and evaluate decisions offline
+
+After reviewing photos, reproduce the saved verdicts or compare them with accepted observations. These commands do not run the models or modify your report.
+
+```sh
+birdpipe verdict ./results --check --output ./replay
+birdpipe evaluate ./results --check --output ./evaluation
+birdpipe evaluate ./another-run --labels ./results --output ./comparison
+```
+
+[Offline replay and evaluation](REVIEW.md#offline-replay-and-evaluation) explains the metrics, independent CSV labels and the evidence files saved by new analyses.
+
 ### Guides
 
 - [Installation and platform support](SETUP.md) · [Command-line examples](SETUP.md#analyze-a-folder) · [Build from source](SETUP.md#build-and-run)

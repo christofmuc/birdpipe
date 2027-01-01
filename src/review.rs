@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-fn evidence(item: &mut Value, key: &str, photo: &Photo) {
+fn evidence(item: &mut Value, key: &str) {
     if item["non_bird"]["rejected"] == true {
         item["suggestion"] = Value::Null;
         item["suggestion_source"] = json!("non_bird");
@@ -27,11 +27,7 @@ fn evidence(item: &mut Value, key: &str, photo: &Photo) {
         if visual["id"] != suggestion["id"] {
             reasons.push("occurrence_disagreement");
         }
-        if !photo
-            .occurrence
-            .names
-            .contains_key(visual["scientific"].as_str().unwrap())
-        {
+        if visual["occurrence"].is_null() {
             reasons.push("visual_leader_unlisted");
         }
     }
@@ -342,8 +338,9 @@ fn photo_reasons(row: &mut Value) {
     row["review_reasons"] = json!(reasons);
 }
 
-fn annotate(row: &mut Value, photo: &Photo, detected: bool) {
+pub(crate) fn attach_metadata(row: &mut Value, photo: &Photo) {
     row["photo_id"] = json!(photo.id);
+    row["photo_sha256"] = json!(photo.digest);
     row["metadata"] = json!(photo.meta);
     row["manifest_overrides"] = json!(photo.overrides);
     row["occurrence"] = json!(photo.occurrence);
@@ -355,10 +352,25 @@ fn annotate(row: &mut Value, photo: &Photo, detected: bool) {
             row["occurrence"]["factor"] = json!(2);
         }
     }
+}
+
+fn annotate(row: &mut Value, photo: &Photo, detected: bool) {
+    attach_metadata(row, photo);
     row["burst"] = Value::Null;
-    evidence(row, "suggestions", photo);
+    decide(row, detected);
+    let alerts = surprises(row, &photo.occurrence);
+    add_alerts(row, &alerts);
+    row["surprises"] = json!(alerts);
+}
+
+fn decide(row: &mut Value, detected: bool) {
+    evidence(row, "suggestions");
     for region in row["regions"].as_array_mut().unwrap() {
-        evidence(region, "original", photo);
+        if let Some(obj) = region.as_object_mut() {
+            obj.remove("recovered");
+            obj.remove("uncertainty");
+        }
+        evidence(region, "original");
         let flags = region["flags"].as_array().unwrap().clone();
         region["review_reasons"]
             .as_array_mut()
@@ -370,7 +382,9 @@ fn annotate(row: &mut Value, photo: &Photo, detected: bool) {
         row["verdict"] = crate::verdict::decide(row);
         photo_reasons(row);
     }
-    let alerts = surprises(row, &photo.occurrence);
+}
+
+fn add_alerts(row: &mut Value, alerts: &[Value]) {
     for kind in ["geographic", "seasonal"] {
         if alerts.iter().any(|a| a["kind"] == kind) {
             row["review_reasons"]
@@ -379,7 +393,23 @@ fn annotate(row: &mut Value, photo: &Photo, detected: bool) {
                 .push(json!(format!("{kind}_surprise")));
         }
     }
-    row["surprises"] = json!(alerts);
+}
+
+// Burst membership and rarity annotations are advisory. They never vote.
+pub(crate) fn replay(row: &mut Value, original: &Value) {
+    decide(row, true);
+    if let Some(alerts) = original["surprises"].as_array() {
+        add_alerts(row, alerts);
+    }
+    if original["burst"]["id"].is_string()
+        && original["burst"]["id"] != row["verdict"]["primary"]["id"]
+    {
+        row["review_reasons"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("burst_disagreement"));
+    }
+    triage(row);
 }
 
 // Manual triage is per photo. Keep all diagnostics even for cleared photos.

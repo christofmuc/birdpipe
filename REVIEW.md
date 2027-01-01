@@ -98,6 +98,54 @@ If the page reports **Save failed**, keep the tab open. Use **Retry** after rest
 
 For analysis, join observations to `results.json` by `photo_id`. Compare the accepted taxon ID with `verdict.primary.id` for the main subject or inspect `verdict.taxa` for multi-species photos. Compare region decisions with the corresponding evidence by region ID. Keep genus-only suggestions, missing verdicts, explicit rejections and untouched photos separate. A missing observation alone does not establish a model error.
 
+## Offline replay and evaluation
+
+`birdpipe verdict` (alias `replay`) recomputes the original `legacy-v1` policy. It rebuilds frame and region suggestions, recovery, genus and uncertainty decisions, subject ordering, the complete photo verdict and the review queue. Existing burst and rarity annotations supply advisory diagnostics only. The original frame fallback remains part of this baseline.
+
+```sh
+birdpipe verdict ./results --check --output ./replayed
+birdpipe evaluate ./results --check --output ./scored
+birdpipe evaluate ./second-run --labels ./results --check --output ./comparison
+birdpipe evaluate ./second-run --labels ./labels.csv --output ./independent
+```
+
+Point the command at a single run, numbered batch, report directory or `results.json`. Choose a fresh output directory. With no `--output`, JSON goes to stdout and the summary goes to stderr. Neither command needs the photos, ONNX Runtime, installed models or network access. The commands leave the report and feedback untouched.
+
+- `verdicts.json` contains the policy ID, report fingerprint, recomputed decisions and a list of differences by photo and field. `--check` fails if these differ from saved decisions. Omitting it allows inspection of changed results. Checking compares the replay against its own source report, even when labels come from another run.
+- `evaluation.json` counts exact matches, different species, genus-only decisions, unresolved and non-bird outcomes, unscored photos, review workload and unflagged disagreements. Divide primary matches by scored photos for overall agreement. Divide them by matches plus different species for agreement when both sides name a species.
+- `photos.csv` contains one row per photo, including its accepted and predicted IDs, outcome, verdict method, review flag and number of matched taxa. A missing label is unscored. Silence does not count as a rejection.
+
+### Reference labels
+
+By default evaluation reads the reviewed report’s `observations.json`. Use `--labels` to supply a different reviewed run or an observation export. Keep the matching `feedback.json` and `results.json` alongside the export to check saved revision, accepted IDs and source hash. Cross-run evaluation requires the same taxonomy and stable photo IDs. When both reports provide them, image dimensions, capture times and image hashes must agree. Earlier exports may lack hashes. Verify the source correspondence before comparing them. Region numbers are local to each run.
+
+For independently labelled data, use a UTF-8 CSV with these two columns. Copy real photo and taxon IDs from the target report or its taxonomy. The following IDs illustrate the format.
+
+```csv
+photo_id,taxon_id
+photo-a,species-1
+photo-a,species-2
+photo-b,species-1
+```
+
+Row order is irrelevant. Duplicate pairs, empty IDs and photos absent from the target are errors. CSV has no taxonomy or image provenance checks. An export’s custom names without taxon IDs are counted separately and excluded. An accepted species in two regions counts once for that photo. The primary matches if it belongs to the accepted set. The separate `observations_in_verdict_taxa` count includes accepted taxa anywhere in the verdict. Extra candidates are not assumed incorrect.
+
+When boxes are available each accepted box is paired independently with the target detection of greatest intersection over union (IoU). A match requires IoU ≥ 0.50. Crop top-one and top-two counts use the weighted crop ranking if available, otherwise the visual ranking, on matched boxes only. Whole-frame acceptances have no box. Previously marked non-bird boxes are compared the same way. Overlap measures spatial agreement with earlier annotations, not exhaustive detection precision or recall.
+
+### Evidence contract v1
+
+New detector reports store these private files beside the HTML. Keep them together. They may include photo paths, precise location, timestamps and model-derived data.
+
+| File | Purpose |
+| --- | --- |
+| `results.json` | Original review output and baseline decisions. Contains `evidence_version` and SHA-256 of the evidence manifest. |
+| `evidence.json` | Pre-verdict detector and classifier evidence, image identity, view keys, model and taxonomy revisions, label order, non-bird competition, priors and the score matrix digest. |
+| `scores.f32` | Dense unweighted bird logits for every computed view. Little-endian float32, row-major, no header. |
+
+Row i corresponds to `scores.views[i].view` in the manifest. Match that name against the frame or region’s `views` map. Column j corresponds to `scores.bundle.labels[j]`. The byte offset is `4 * (i * label_count + j)`. A 10,785-label bundle uses 43,140 bytes per view. Logits include the model logit scale. Use softmax over all labels for visual scores. For geographic weighting, add the natural log of each matching scientific name’s factor (or the missing factor) before softmax, using the photo’s `prior_key` to find the prior table.
+
+Replay verifies the manifest and matrix hashes. The legacy policy uses the recorded shortlists, preserving the original top-five semantics. Reports predating this contract replay directly from their saved rankings and detector fields. Omitted candidates cannot be reconstructed from those reports. No replay can create a crop that was never generated. Re-run inference when changing detection or preprocessing.
+
 ## Model inputs and genus suggestions
 
 Detector reports save RGB pixels just before normalization in views/*.png. Select a thumbnail to switch between the 224 by 224 model inputs and rankings. The soft mask retains 35% background texture and uses the detector mask to restore the subject. It is separate from the highlighted detection overlay. Append #photo=3&region=1&view=mask to the report URL to open a specific view. Photo positions start at zero and region numbers start at one.
