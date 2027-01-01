@@ -1,0 +1,19 @@
+# Equivalent to --profile regions-v1. Omitted settings inherit these defaults.
+version = 1
+
+[fusion]
+crop = 1.0
+mask = 0.4
+shadow = 0.2
+geography = 1.0
+temperature = 1.0
+non_bird = true
+center = 0.35
+
+[decision]
+min_presence = 0.30
+min_species = 0.55
+min_margin = 0.15
+genus = true
+min_genus = 0.80
+clear_joint = 0.80

@@ -99,6 +99,14 @@ birdpipe evaluate ./results --check --output ./evaluation
 birdpipe evaluate ./another-run --labels ./results --output ./comparison
 ```
 
+Try the experimental [region-only profile](profiles/regions.toml) on an analysis with archived scores. Initial analysis and default replay use the original policy. Switch profiles on one photo in the interactive review, or generate a separate report to use the candidate throughout.
+
+```sh
+birdpipe evaluate ./results --profile regions-v1 --output ./regions
+birdpipe verdict ./results --profile regions-v1 --report ./region-review
+birdpipe review ./region-review
+```
+
 [Offline replay and evaluation](REVIEW.md#offline-replay-and-evaluation) explains the metrics, independent CSV labels and the evidence files saved by new analyses.
 
 ### Guides

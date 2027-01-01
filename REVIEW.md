@@ -100,7 +100,7 @@ For analysis, join observations to `results.json` by `photo_id`. Compare the acc
 
 ## Offline replay and evaluation
 
-`birdpipe verdict` (alias `replay`) recomputes the original `legacy-v1` policy. It rebuilds frame and region suggestions, recovery, genus and uncertainty decisions, subject ordering, the complete photo verdict and the review queue. Existing burst and rarity annotations supply advisory diagnostics only. The original frame fallback remains part of this baseline.
+`birdpipe verdict` (alias `replay`) defaults to the original `legacy-v1` policy. It rebuilds frame and region suggestions, recovery, genus and uncertainty decisions, subject ordering, the complete photo verdict and the review queue. Existing burst and rarity annotations supply advisory diagnostics only. The original frame fallback remains part of this baseline.
 
 ```sh
 birdpipe verdict ./results --check --output ./replayed
@@ -145,6 +145,55 @@ New detector reports store these private files beside the HTML. Keep them togeth
 Row i corresponds to `scores.views[i].view` in the manifest. Match that name against the frame or region’s `views` map. Column j corresponds to `scores.bundle.labels[j]`. The byte offset is `4 * (i * label_count + j)`. A 10,785-label bundle uses 43,140 bytes per view. Logits include the model logit scale. Use softmax over all labels for visual scores. For geographic weighting, add the natural log of each matching scientific name’s factor (or the missing factor) before softmax, using the photo’s `prior_key` to find the prior table.
 
 Replay verifies the manifest and matrix hashes. The legacy policy uses the recorded shortlists, preserving the original top-five semantics. Reports predating this contract replay directly from their saved rankings and detector fields. Omitted candidates cannot be reconstructed from those reports. No replay can create a crop that was never generated. Re-run inference when changing detection or preprocessing.
+
+### Region-only profiles
+
+Use the same detector report and reference labels for both runs. The candidate requires the full evidence archive. Older reports support legacy replay only. The candidate loads the score matrix into memory, about 43 kB per view for 10,785 labels.
+
+```sh
+birdpipe evaluate ./results --labels ./reviewed --profile legacy-v1 --check -o ./control
+birdpipe evaluate ./results --labels ./reviewed --profile regions-v1 -o ./candidate
+birdpipe verdict ./results --profile ./profiles/regions.toml -o ./traces
+```
+
+The [example TOML](profiles/regions.toml) reproduces the built-in candidate. Start a custom file with `version = 1`. Omitted settings inherit the example values. Unknown keys, unsupported versions and out-of-range values fail before scoring. The resolved profile and its SHA-256 fingerprint appear in the verdict and evaluation JSON. Compare `primary_changes` and `review_changes` with the source report. Full decision differences also include methods, provenance and diagnostics, so expect differences even for matching species. Reserve `--check` for reproducing the source policy.
+
+| Stage | Calculation and controls |
+| --- | --- |
+| Bird presence | Multiply detector confidence by 1 / (1 + exp(margin − threshold)) using the archived crop's non-bird competition. Missing competition or `non_bird = false` gives a factor of one. Require `min_presence`. |
+| Species | Pool the logits for each species by taking a weighted **mean** over available crop, mask and shadow views. Each weight ranges from 0 to 4. Set zero to disable a view. At least one weight must be positive. Abstain on regions lacking every enabled view. |
+| Context | Divide pooled logits by `temperature` (0.25–4), add `geography` (0–3) times the log of the saved occurrence factor once, then apply softmax over all species. Missing priors and zero geographic weight leave the visual evidence unchanged. |
+| Rank | Require a unique winner with at least `min_species` support and a lead of at least `min_margin`. Otherwise, if `genus` is enabled and the top two share a genus with at least `min_genus` total support, return that genus. Otherwise abstain. |
+| Review | A species clears review when presence × species support reaches `clear_joint`. All decision thresholds range from 0 to 1. The joint threshold must be at least both individual minimums. A genus always needs review. |
+| Subject | Prefer clear candidates, then sort by presence × rank support × (1 − `center` × normalized distance from center). Center weight ranges from 0 to 1 and affects ordering only. Preserve distinct secondary taxa. |
+
+No region means no ID. Whole-frame ranks, wider crops triggered by scene disagreement, fragment flags, bursts and reviewer decisions never vote. The per-region `trace` in `verdicts.json` includes the winning and runner-up logit contributions, presence, genus mass, lead, joint score and decision. Scores are experimental and uncalibrated. Evaluate wrong clear IDs, abstentions and review workload together on independent shoots before adopting a profile. The source report stays unchanged.
+
+### Switch profiles on one photo
+
+Open a report with archived evidence using `birdpipe review ./results`. The **Profile** menu beside the photo navigation buttons switches between the saved verdict and the other built-in policy. Add custom choices with repeated `--profile` arguments.
+
+```sh
+birdpipe review ./results --profile ./forest.toml --profile ./shorebirds.toml
+```
+
+The server prepares alternate verdicts once at startup. The selection applies to one photo in this tab until reload. Switching preserves the selected region, zoom and human decisions. It updates the queue and rankings. If the photo leaves the current filter, the view returns to All photos. Accepting a suggestion uses the displayed profile. The saved model results and the predicted field in observation exports still describe the source report. To keep a profile as the baseline for all photos, generate a separate report below.
+
+### Regenerate an editable report
+
+Use `--report` to make a new self-contained directory. It copies photos, input previews and archived evidence, so allow space for a second copy. No inference runs. The destination must be new.
+
+```sh
+birdpipe verdict ./results --profile regions-v1 --report ./candidate-review
+birdpipe review ./candidate-review
+birdpipe evaluate ./candidate-review --profile regions-v1 --check -o ./candidate-check
+```
+
+By default Birdpipe carries over feedback from the input. If you have a separate reviewed run of the same photos and detector, supply `--feedback-from ./reviewed`. The match requires identical ordered photo IDs, image bytes, dimensions, metadata, place, detector, taxonomy and region IDs and boxes. A different detector can be scored with `evaluate --labels`, but its box numbers cannot safely receive the original edits.
+
+The new copy keeps review status, notes, manual regions, accepted and rejected species, confidence, timestamps and revision. It binds the feedback to the new report digest and regenerates both observation exports. The model's predicted taxon in each evidence record reflects that copy's prediction. Later decisions stay local to each copy. Use `birdpipe review` for saved decisions and editing. The standalone `index.html` shows model results only.
+
+The header names the policy. Hover for its fingerprint. In a region profile the **Fused** list shows the five highest combined species scores. Choose a crop, mask or shadow view to inspect its separate ranking. **Why this verdict?** explains view weights, geography, presence, subject priority and decision thresholds. Whole-frame results are diagnostic. Your accepted subject may differ from the primary model subject. Select the numbered subject in **Photo verdict** to compare them.
 
 ## Model inputs and genus suggestions
 

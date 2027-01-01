@@ -18,6 +18,7 @@ header,.line,.brand,.controls{display:flex;align-items:center;gap:10px}
 header{height:66px;background:#102e2a;color:#fff;padding:0 24px;justify-content:space-between}
 .brand{font-weight:700;letter-spacing:2px;font-size:17px}
 .brand span{font-weight:400;letter-spacing:0;font-size:14px;color:#c7ded4;border-left:1px solid #53766e;padding-left:16px;margin-left:6px}
+#profileControl{font-size:12px;color:var(--soft)}#profile{max-width:175px;font-size:13px;color:var(--ink)}
 header a{color:#d2ede1;text-decoration:none;padding:6px;border-radius:4px}
 main{display:grid;grid-template-columns:224px minmax(0,1fr) clamp(335px,29vw,455px);height:calc(100dvh - 66px)}
 aside,article,section{overflow:auto;min-width:0}
@@ -38,6 +39,12 @@ small,.muted{color:var(--soft);font-size:12px}
 #verdict button{font-size:12px;margin:6px 5px 0 0}
 #verdict .subject{display:block;width:100%;text-align:left;white-space:normal}
 #verdict .subject strong{font-size:16px}
+#fusion{margin:8px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:white}
+#fusion .metric{display:grid;grid-template-columns:112px 1fr 54px;gap:6px;align-items:center;font-size:12px;margin:5px 0;font-variant-numeric:tabular-nums}
+#fusion .metric span{text-align:right}
+#fusion progress{width:100%;height:9px;accent-color:var(--green)}
+#fusion details{margin-top:8px;padding:7px 0 0}
+#fusion summary{color:var(--green);font-size:13px}
 #verdict .extra{color:var(--soft);font-size:13px;margin:4px 0}
 #prior{background:var(--mint);border-radius:8px;padding:10px 12px;margin:10px 0;overflow-wrap:anywhere}
 #prior.different{background:#fff1df}
@@ -122,7 +129,7 @@ summary{cursor:pointer;font-weight:600}details p{font-size:13px;margin:7px 0}
 <main>
 <aside><div class="kicker">Photographs</div><select id="filter" aria-label="Filter photos"></select><div id="rail"></div></aside>
 <section>
-<div class="line"><div><h1 id="frameName"></h1><p id="meta" class="muted"></p></div><div class="controls"><button id="prev" aria-label="Previous photo">←</button><button id="next" aria-label="Next photo">→</button></div></div>
+<div class="line"><div><h1 id="frameName"></h1><p id="meta" class="muted"></p></div><div class="controls"><label id="profileControl" hidden title="Switch this photo in this tab. The saved report stays unchanged.">Profile <select id="profile" aria-label="Verdict profile"></select></label><button id="prev" aria-label="Previous photo">←</button><button id="next" aria-label="Next photo">→</button></div></div>
 <div id="stage"><div id="photo"><img id="image" alt="Original photograph"><div id="boxes"></div></div></div>
 <div class="line"><div class="controls"><button id="toggle">Regions</button><button id="zoom">View crop</button></div><a id="open" target="_blank" rel="noopener">Open original ↗</a></div>
 <div id="strip" class="controls"></div>
@@ -134,6 +141,7 @@ summary{cursor:pointer;font-weight:600}details p{font-size:13px;margin:7px 0}
 <div class="line"><div id="scope" class="kicker"></div><small id="confidence"></small></div>
 <h2 id="lead"></h2><i class="muted" id="scientific"></i>
 <p id="source" class="muted"></p><div id="prior" hidden></div><div id="chips"></div>
+<div id="fusion" hidden></div>
 <div id="switch" class="controls"><select id="variant" aria-label="Evidence image"></select><select id="weight" aria-label="Ranking"></select></div>
 <div id="visualMatch" hidden>
 <div class="line"><strong>Visual support</strong><small id="visualGap"></small></div>
@@ -156,6 +164,44 @@ summary{cursor:pointer;font-weight:600}details p{font-size:13px;margin:7px 0}
 <script>
 "use strict";
 const $=id=>document.getElementById(id), report=JSON.parse($("data").textContent), photos=report.results;
+const alternatives=JSON.parse($("profiles")?.textContent||"[]");
+const policies=[{name:report.policy||"legacy-v1",profile:report.profile,hash:report.profile_sha256},...alternatives];
+const choices=new WeakMap();
+let active=policies[0],regional=!!active.profile;
+const picker=$("profile");
+if(alternatives.length){
+ $("profileControl").hidden=false;
+ policies.forEach((v,i)=>picker.add(new Option(v.name+(i===0?" · saved":""),String(i))));
+ picker.onchange=switchProfile;
+}
+function switchProfile(){
+ const index=Number(picker.value), policy=policies[index];
+ const original=choices.get(p)?.original||{...p};
+ const alternate=policy.results?.[photos.indexOf(p)];
+ // Keep the photo object stable for navigation, undo and queued human edits.
+ // Clear optional fields (including fusion traces) absent from the saved policy.
+ for(const key of Object.keys(p))if(!Object.hasOwn(original,key))delete p[key];
+ Object.assign(p,original,alternate);
+ if(alternate)p.regions=original.regions.map((r,i)=>({...r,...alternate.regions[i]}));
+ choices.set(p,{original,index});
+ const old=$("filter").value;
+ refreshFilters();
+ $("filter").value=filters.some(([id,,matches])=>id===old&&matches(p))?old:"all";
+ filter(true);
+}
+function profileForPhoto(){
+ const index=choices.get(p)?.index||0;
+ active=policies[index];regional=!!active.profile;
+ picker.value=String(index);
+ profileTag.textContent=active.name;
+ profileTag.title=active.hash||"Original verdict policy";
+ document.title="Birdpipe · "+active.name;
+}
+const profileTag=document.querySelector(".brand span");
+profileTag.textContent=report.policy||"legacy-v1";
+profileTag.title=report.profile_sha256||"Original verdict policy";
+document.title="Birdpipe · "+profileTag.textContent;
+const traceFor=r=>p.trace?.find(t=>t.region===r?.id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
 const btn=(text,action,cls)=>{const b=node("button",text,cls);b.onclick=action;return b};
 // Optional, host-supplied historical labels. Never part of model inputs.
@@ -184,7 +230,7 @@ function verdict(){
  const v=p.verdict, panel=$("verdict");
  panel.replaceChildren();panel.hidden=!v;
  if(!v)return;
- panel.append(node("div","Photo verdict · "+human(v.method),"kicker"));
+ panel.append(node("div","Photo verdict · "+(regional?(p.needs_review?(v.primary?"Tentative":human(v.method)):"Clear"):human(v.method)),"kicker"));
  if(!v.regions.length){
   panel.append(node("strong",v.primary?label(v.primary):unresolved(p)?"Bird · species unresolved":"Likely non-bird"));
   if(v.primary)panel.append(speciesLine(v.primary));
@@ -193,7 +239,8 @@ function verdict(){
   const r=p.regions.find(x=>x.id===id), t=r.suggestion;
   const button=btn("",()=>select(r),"subject");
   button.dataset.region=id;
-  button.append(node("strong",label(t)+(t.rank==="genus"?" · species unresolved":"")),speciesLine(t,false),node("div","Region "+id+(t.score!=null?" · "+(r.weighted?"Weighted crop ":"Crop ")+pct(t.score):"")));
+  const trace=traceFor(r);
+  button.append(node("strong",label(t)+(t.rank==="genus"?" · species unresolved":"")),speciesLine(t,false),node("div","Region "+id+(trace?" · "+human(trace.decision)+(t.rank==="genus"?" · "+pct(trace.genus_mass)+" genus":" · "+pct(trace.joint)+" joint"):t.score!=null?" · "+(r.weighted?"Weighted crop ":"Crop ")+pct(t.score):"")));
   if(r.recovered)button.append(node("div","Weak detection supported by crop views"+(r.flags.includes("mask_disagreement")?" · mask disagrees":""),"warn"));
   panel.append(button);
  }
@@ -308,7 +355,7 @@ function thumbnail(x){
 }
 const monthNames=["","January","February","March","April","May","June","July","August","September","October","November","December"];
 const lookupMonth=m=>monthNames[m.month]+(m.month_estimated?" (estimated)":"");
-function filter(){
+function filter(keep=false){
  list=photos.filter(filters.find(([id])=>id===$("filter").value)[2]);
  thumbObserver.disconnect();pendingThumbs.clear();
  $("rail").replaceChildren(...list.map(x=>{
@@ -320,13 +367,13 @@ function filter(){
 
   window.editor?.badge(x,title);
   b.append(i,title);b.title=name(x);return b
- }));show(list.includes(p)?p:list[0])
+ }));show(list.includes(p)?p:list[0],keep===true)
 }
 let allRegions=false, followingLink=true;
-function show(frame){
+function show(frame,keep=false){
  window.editor?.cancelDraw();
- allRegions=false;
- p=frame;zoom=false;const k=list.indexOf(p);
+ if(!keep){allRegions=false;zoom=false;}
+ p=frame;profileForPhoto();const k=list.indexOf(p);
  $("counter").textContent=(k+1)+" / "+list.length;
  $("prev").disabled=k===0;$("next").disabled=k===list.length-1;
  Array.from($("rail").children).forEach((el,i)=>el.setAttribute("aria-current",i===k));
@@ -348,10 +395,11 @@ function show(frame){
   }
   burst.append(links)
  }
- if(window.editor)window.editor.focusRegion(window.editor.initial());
- else select(p.regions.find(x=>x.id===p.verdict?.primary_region)||null);
+ if(keep)window.editor.focusRegion(String(selected?.id??"frame"));
+ else if(window.editor)window.editor.focusRegion(window.editor.initial());
+ else select(p.regions.find(x=>x.id===(p.verdict?.primary_region??(regional?p.regions[0]?.id:null)))||null);
  // Keep a previous anchor from pointing to a different photo after using the rail.
- if(!followingLink){
+ if(!followingLink&&!keep){
   const prefix=$("filter").value==="review"?"review&":"";
   history.replaceState(null,"","#"+prefix+"photo="+photos.indexOf(p))
  }
@@ -374,11 +422,11 @@ function select(region){
  if(region&&!visible(region))allRegions=true;
  for(const x of [null,...p.regions,...(window.editor?.manuals()||[])]){
   if(x&&!allRegions&&!visible(x))continue;
-  const choose=()=>select(x),title=x?.manual?"Manual "+x.id.slice(1):x?"Region "+x.id+(x.id===p.verdict?.center_candidate?" · tentative center":""):"Whole frame";
+  const choose=()=>select(x),title=x?.manual?"Manual "+x.id.slice(1):x?"Region "+x.id+(x.id===p.verdict?.center_candidate?" · tentative center":""):regional?"Whole frame · diagnostic":"Whole frame";
   const b=btn(title,choose);b.setAttribute("aria-pressed",x===selected);$("strip").append(b);
   if(!x){window.editor?.decorate(null,null,b);continue;}
   const [l,t,r,d]=x.box,box=btn("",choose,"box"+(x===selected?" active":"")+(t/p.height<0.08?" near":""));
-  box.setAttribute("aria-label",title+" · "+(x.manual?"Manual region":x.flags.includes("suspected_fragment")?"Suspected fragment":x.suggestion?label(x.suggestion):x.uncertainty?"Species unresolved":"Likely non-bird"));
+  box.setAttribute("aria-label",title+" · "+(x.manual?"Manual region":regional?(x.suggestion?label(x.suggestion):human(traceFor(x)?.decision||"unresolved")):x.flags.includes("suspected_fragment")?"Suspected fragment":x.suggestion?label(x.suggestion):x.uncertainty?"Species unresolved":"Likely non-bird"));
   Object.assign(box.style,{left:pct(l/p.width),top:pct(t/p.height),width:pct((r-l)/p.width),height:pct((d-t)/p.height)});
   if(x===selected&&x.mask_28x28){
    const c=node("canvas");c.width=c.height=28;const ctx=c.getContext("2d"),im=ctx.createImageData(28,28);
@@ -396,12 +444,14 @@ function select(region){
  if(region?.manual)return;
  const x=region||p;
  document.querySelector("article").scrollTop=0;
- $("scope").textContent=region?"Region "+x.id:"Whole frame";
+ $("scope").textContent=region?"Region "+x.id:regional?"Whole frame · diagnostic only":"Whole frame";
  $("confidence").textContent=region?"Detector "+score(x.detection_score):p.photo_fallback?"Photo fallback":"";
  $("strip").hidden=!p.regions.length&&!window.editor?.manuals().length;
- const flags=[...(region?x.review_reasons:(p.frame_review_reasons??p.review_reasons))];if(region&&p.burst&&x.suggestion?.id!==p.burst.id)flags.push("burst_disagreement");
+ const flags=[...(region?x.review_reasons:regional?[]:(p.frame_review_reasons??p.review_reasons))];if(!regional&&region&&p.burst&&x.suggestion?.id!==p.burst.id)flags.push("burst_disagreement");
  $("chips").replaceChildren(...flags.map(f=>node("span",human(f),"chip")));
  variants=region?[["Padded crop",x.original,x.weighted,"crop"],["Soft mask",x.masked,x.masked_weighted,"mask"],["Shadow lift",x.shadow,x.shadow_weighted,"shadow"],["Wider context",x.context?.suggestions,x.context?.weighted,"context"]].filter(v=>v[1]):[["Whole frame",p.suggestions,p.weighted,"frame"]];
+ if(region&&x.fused?.length)variants.unshift(["Fused",x.fused,x.fused,"fusion"]);
+ showFusion(traceFor(region));
  const inputs=$("inputs");inputs.replaceChildren();
  variants.forEach(([title,,,key],i)=>{
   if(!x.views?.[key])return;
@@ -441,16 +491,54 @@ function visualSupport([first,second],rejected){
   shares.append(row)
  }
 }
+function showFusion(t){
+ const panel=$("fusion");panel.replaceChildren();panel.hidden=!t;
+ if(!t)return;
+ const d=active.profile.decision;
+ panel.append(node("div",human(t.decision)+(t.region===p.verdict.primary_region?" · primary subject":p.verdict.regions.includes(t.region)?" · additional subject":" · excluded"),"kicker"));
+ for(const [name,value] of [["Bird presence",t.presence],["Species support",t.winner?.score],["Joint score",t.joint]]){
+  if(value==null)continue;
+  const row=node("div",name,"metric"),bar=node("progress");
+  bar.max=1;bar.value=value;bar.setAttribute("aria-label",name);
+  row.append(bar,node("span",pct(value)));panel.append(row)
+ }
+ const reasons={
+  weak_detection:"Bird presence falls below "+pct(d.min_presence)+".",
+  non_bird:"Non-bird competition reduced presence below "+pct(d.min_presence)+".",
+  no_enabled_view:"No enabled view was available for this region.",
+  genus:"The leading candidates share a genus with "+pct(t.genus_mass||0)+" support.",
+  ambiguous:"Species support or the lead over the runner-up was insufficient.",
+  tentative:"The joint score falls below "+pct(d.clear_joint)+".",
+  clear:"The species and joint score pass all thresholds."
+ };
+ const weights=Object.entries(t.weights||{}).map(([k,v])=>human(k)+" "+pct(v));
+ line(panel,"Why this verdict?",[reasons[t.decision],
+   "Detector "+pct(t.detector)+" × bird factor "+pct(t.bird_factor)+" · minimum presence "+pct(d.min_presence),
+   weights.length?"Visual mix · "+weights.join(" · "):null,
+   t.winner?"Temperature "+active.profile.fusion.temperature+" · "+(t.geography?"Geographic factor "+Math.exp(t.winner.logit_terms.geography).toFixed(2)+"× for the leader":"No geographic adjustment"):null,
+   t.winner?"Species minimum "+pct(d.min_species)+" · lead "+pct(t.margin)+" (minimum "+pct(d.min_margin)+")":null,
+   t.winner?"Bird presence × species support gives the joint score. Clear at "+pct(d.clear_joint)+".":null,
+   t.priority!=null?"Subject priority "+score(t.priority)+" · center factor "+pct(t.center_factor)+". Clear IDs take precedence.":null,
+   "Whole-frame and wider-context rankings are diagnostic only. Scores are uncalibrated."]);
+}
 function ranking(){
  const choice=variants[+$("variant").value],ranking=choice[+$("weight").value];$("rank").replaceChildren();
  const item=selected||p, key=choice[3];
- visualSupport(choice[1],item.non_bird?.rejected);
+ const fused=key==="fusion";
+ $("weight").hidden=fused;
+ visualSupport(choice[1],fused||item.non_bird?.rejected);
+ if(fused){
+  $("openInput").removeAttribute("href");
+  $("inputNote").textContent="Select an input to inspect its separate ranking.";
+  for(const b of $("inputs").children)b.setAttribute("aria-pressed","false");
+ }
+ $("openInput").hidden=fused;
  if(item.views?.[key]){
   $("openInput").href=item.views[key];
   for(const b of $("inputs").children)b.setAttribute("aria-pressed",b.dataset.key===key);
   $("inputNote").textContent=key==="mask"?"Soft mask keeps 35% of the background texture.":item.suggestion?.rank==="genus"&&!selected?"Select Region 1 to compare the crop and soft mask.":"Select an input to see its ranking."
  }
- if(item.non_bird?.rejected){
+ if(!fused&&item.non_bird?.rejected){
   $("lead").textContent=!selected&&p.verdict?.primary?"Frame rejected":"Likely non-bird";
   $("scientific").replaceChildren(node("span",label(item.non_bird)),speciesLine(item.non_bird));
   $("source").textContent=!selected&&p.verdict?.primary?"The photo verdict uses the detected bird.":"Bird suggestion withheld";
@@ -459,7 +547,11 @@ function ranking(){
  }
  $("variant").disabled=false;$("weight").disabled=false;
  const lead=ranking[0];
- if(selected&&p.verdict&&!p.verdict.regions.includes(item.id)&&!p.verdict.unresolved_regions?.includes(item.id)){
+ if(fused){
+  $("lead").textContent=item.suggestion?label(item.suggestion):"No species verdict";
+  $("scientific").replaceChildren(...(item.suggestion?[speciesLine(item.suggestion)]:[]));
+  $("source").textContent="Fused ranking"+(item.suggestion?.id===lead.id?"":" · leading species "+label(lead));
+ }else if(selected&&p.verdict&&!p.verdict.regions.includes(item.id)&&!p.verdict.unresolved_regions?.includes(item.id)){
   $("lead").textContent=item.flags.includes("suspected_fragment")?"Suspected fragment":"Tentative detection";
   $("scientific").textContent="Excluded from photo verdict";
   $("source").textContent="Diagnostic ranking only";
@@ -478,7 +570,7 @@ function ranking(){
   div.append(head,speciesLine(s),bar);
   const a=s.occurrence;
   if(a)div.append(node("p",(a.frequency!=null?pct(a.frequency)+" · "+a.reports+" / "+p.occurrence.checklists+" checklists":a.reports!=null?a.reports+" observation records":"Listed locally")+" · "+a.factor.toFixed(2)+"×", "local"));
-  else if(p.weighted)div.append(node("p","No entry this month · "+(p.occurrence.coverage?.missing_factor??1)+"×","muted"));
+  else if(!fused&&p.weighted)div.append(node("p","No entry this month · "+(p.occurrence.coverage?.missing_factor??1)+"×","muted"));
   window.editor?.candidate(div,s,i);
   $("rank").append(div)
  })
@@ -495,7 +587,8 @@ const months=[...new Set(photos.map(x=>x.metadata.month).filter(Boolean))].sort(
 for(const place of places)filters.push(["place:"+place,"Place · "+place,x=>x.occurrence.place===place]);
 for(const month of months)filters.push(["month:"+month,"Month · "+monthNames[month],x=>x.metadata.month===month]);
 /*EDITOR_SCRIPT*/
-options("filter",filters.map(([k,t,f])=>[k,t,photos.filter(f).length]).filter(a=>a[2]).map(([k,t,n])=>[k,t+" ("+n+")"]));
+function refreshFilters(){options("filter",filters.map(([k,t,f])=>[k,t,photos.filter(f).length]).filter(a=>a[2]).map(([k,t,n])=>[k,t+" ("+n+")"]));}
+refreshFilters();
 $("filter").onchange=filter;$("variant").onchange=ranking;$("weight").onchange=ranking;
 $("prev").onclick=()=>show(list[list.indexOf(p)-1]);$("next").onclick=()=>show(list[list.indexOf(p)+1]);
 $("toggle").onclick=()=>{boxes=!boxes;layout()};$("zoom").onclick=()=>{zoom=!zoom;layout()};

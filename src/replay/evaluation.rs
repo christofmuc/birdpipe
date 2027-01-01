@@ -356,7 +356,7 @@ fn measure(labels: &Labels, rows: &[Value]) -> Result<(Value, Vec<u8>)> {
         ])?;
     }
     let scored = labels.by_photo.len();
-    let m = json!({"version":1,"policy":POLICY,"labels_sha256":labels.digest,"review_revision":labels.revision,
+    let m = json!({"version":1,"labels_sha256":labels.digest,"review_revision":labels.revision,
         "photos":rows.len(),"scored_photos":scored,"unscored_photos":rows.len()-scored,"observations":observations,
         "custom_excluded":labels.custom,"distinct_species":species.len(),"observations_in_verdict_taxa":any,
         "primary":{"match":exact,"different":changed,"genus":genus,"unresolved":unresolved,"non_bird":non_bird},

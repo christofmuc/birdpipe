@@ -47,7 +47,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function open(t, taxonomy_revision = "fixture") {
+async function open(t, taxonomy_revision = "fixture", configure = () => ({})) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "birdpipe-ui-"));
   const file = name => path.join(dir, name);
   const read = name => JSON.parse(fs.readFileSync(file(name)));
@@ -60,7 +60,7 @@ async function open(t, taxonomy_revision = "fixture") {
   results[1].regions[0].original = [{ ...first, score: 0.41 }, { ...second, score: 0.27 }];
   results[1].regions[0].weighted = [{ ...second, score: 0.9 }, { ...first, score: 0.1 }];
   results[1].regions[0].masked = [{ ...second, score: 0.2 }, { ...first, score: 0.2 }];
-  const raw = JSON.stringify({ version: 1, results, taxonomy_revision });
+  const raw = JSON.stringify({ version: 1, results, taxonomy_revision, ...configure(results,file) });
   fs.writeFileSync(file("bundle.json"), JSON.stringify({taxonomy_revision, labels: [first, second]}));
   fs.writeFileSync(file("german.json"), JSON.stringify({names: {"Test beta": "Zweiter Vogel"}}));
   fs.writeFileSync(file("results.json"), raw);
@@ -391,4 +391,84 @@ test("Enter activates the focused Wikipedia link without accepting a verdict", a
   assert.equal(await link.getAttribute("data-activated"), "yes");
   assert.equal(await page.locator(".save").innerText(), "Ready");
   assert.equal(await page.locator("#frameName").innerText(), "two.png");
+});
+
+test("region report defaults to fused rankings and preserves the accepted ID across diagnostic views",async t=>{
+  const { page, select, saved, observations } = await open(t,"fixture",results=>{
+    for(const x of results){
+      x.trace=x.regions.map(r=>{
+        r.fused=[second, {...first,score:0.2}];
+        r.suggestion=second;
+        return {region:r.id,decision:"tentative",presence:0.9,detector:0.9,bird_factor:1,center_factor:1,
+          weights:{crop:0.7,mask:0.3},margin:0.55,winner:second,joint:0.675,priority:0.675};
+      });
+      x.verdict={primary:second,regions:[1],primary_region:1,method:"region_fusion",taxa:[second]};
+    }
+    return {policy:"regions-v1",source_report_sha256:"fixture",profile:{fusion:{temperature:1},
+      decision:{min_presence:0.3,min_species:0.55,min_margin:0.15,clear_joint:0.8}}};
+  });
+  assert.equal(await page.locator("#variant option:checked").innerText(),"Fused");
+  assert.equal(await page.locator("#weight").isVisible(),false);
+  assert.match(await page.locator("#rank strong").first().innerText(),/Second bird/);
+  await page.locator("#fusion summary").click();
+  assert.match(await page.locator("#fusion").innerText(),/67.5%/);
+  assert.match(await page.locator("#fusion").innerText(),/crop 70.0%/);
+  await page.keyboard.press("1");
+  await saved();
+  assert.equal(observations()[0].taxon.id,"beta");
+  await page.selectOption("#variant",{label:"Padded crop"});
+  await page.selectOption("#weight","1");
+  assert.match(await page.locator("#rank strong").first().innerText(),/First bird/);
+  await select("frame");
+  assert.equal(await page.locator("#fusion").isVisible(),false);
+  await select(1);
+  assert.equal(await page.locator("#variant option:checked").innerText(),"Fused");
+  assert.equal(observations()[0].taxon.id,"beta");
+  assert.equal(await page.locator("#verdict").isVisible(),true);
+});
+
+test("switching profiles is local to a photo and preserves non-bird marks, zoom and accepted IDs", async t => {
+  const { page, select, saved, observations, button } = await open(t,"fixture",(results,file)=>{
+    const hash=bytes=>require("node:crypto").createHash("sha256").update(bytes).digest("hex");
+    const rows=structuredClone(results);
+    const views=[];
+    for(const x of rows)for(const r of x.regions){
+      r.center_distance=0;
+      r.views={crop:x.photo_id+r.id};
+      views.push({view:r.views.crop});
+    }
+    const bytes=Buffer.alloc(views.length*8);
+    views.forEach((v,i)=>bytes.writeFloatLE(8,i*8+4));
+    const archive=JSON.stringify({version:1,detector:"mask",taxonomy_revision:"fixture",priors:{},results:rows,
+      scores:{format:"logits-f32le",sha256:hash(bytes),views,bundle:{labels:[first,second]}}});
+    fs.writeFileSync(file("scores.f32"),bytes);
+    fs.writeFileSync(file("evidence.json"),archive);
+    return { detector:"mask",evidence_version:1,evidence_sha256:hash(archive) };
+  });
+  const switchTo=n=>page.selectOption("#profile",String(n));
+  await select(2);
+  await button("View crop");
+  await switchTo(1);
+  assert.equal(await page.locator(".save").innerText(),"Ready");
+  assert.equal(await page.locator("#zoom").innerText(),"Fit photo");
+  assert.equal(await page.locator("#scope").innerText(),"REGION 2");
+  assert.equal(await page.locator("#variant option:checked").innerText(),"Fused");
+  await button("Accept 1");
+  await saved();
+  await select(1);
+  await button("Non-bird");
+  const history=await saved();
+  await switchTo(0);
+  assert.match(await page.locator(".edit .kicker").innerText(),/NON-BIRD/i);
+  assert.equal(await page.locator("#variant option:checked").textContent(),"Padded crop");
+  await page.click("#next");
+  assert.equal(await page.locator("#profile").inputValue(),"0");
+  await page.click("#prev");
+  await switchTo(1);
+  await page.click("#next");
+  assert.equal(await page.locator("#profile").inputValue(),"0");
+  await page.click("#prev");
+  assert.equal(await page.locator("#profile").inputValue(),"1");
+  assert.equal(observations()[0].evidence[0].region_id,"2");
+  assert.deepEqual(await saved(),history);
 });

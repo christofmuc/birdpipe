@@ -141,14 +141,25 @@ pub fn legacy(row: &Value) -> Value {
     raw
 }
 
-pub fn read(dir: &Path, report: &Value) -> Result<Vec<Value>> {
+pub fn read(
+    dir: &Path,
+    report: &Value,
+    dense: bool,
+) -> Result<(Vec<Value>, Option<crate::fusion::Matrix>)> {
     if report.get("evidence_version").is_none() {
-        return Ok(report["results"]
-            .as_array()
-            .context("Missing results")?
-            .iter()
-            .map(legacy)
-            .collect());
+        ensure!(
+            !dense,
+            "regions-v1 needs evidence.json and scores.f32. Reanalyze this older report first."
+        );
+        return Ok((
+            report["results"]
+                .as_array()
+                .context("Missing results")?
+                .iter()
+                .map(legacy)
+                .collect(),
+            None,
+        ));
     }
     ensure!(
         report["evidence_version"] == 1,
@@ -187,17 +198,30 @@ pub fn read(dir: &Path, report: &Value) -> Result<Vec<Value>> {
         .context("Missing score index")?
         .len();
     let mut digest = Sha256::new();
-    let size = io::copy(&mut File::open(dir.join(MATRIX))?, &mut digest)?;
+    let mut file = File::open(dir.join(MATRIX))?;
+    let mut data = Vec::new();
+    let size = if dense {
+        use io::Read;
+        file.read_to_end(&mut data)?;
+        digest.update(&data);
+        data.len()
+    } else {
+        io::copy(&mut file, &mut digest)? as usize
+    };
     ensure!(
         cols > 0
             && rows > 0
-            && cols.checked_mul(rows).and_then(|n| n.checked_mul(4)) == Some(size as usize)
+            && cols.checked_mul(rows).and_then(|n| n.checked_mul(4)) == Some(size)
             && scores["sha256"] == format!("{:x}", digest.finalize()),
         "Invalid score matrix"
     );
-    Ok(std::mem::take(
+    let rows = std::mem::take(
         d["results"]
             .as_array_mut()
             .context("Missing evidence rows")?,
-    ))
+    );
+    let matrix = dense
+        .then(|| crate::fusion::Matrix::new(d, data))
+        .transpose()?;
+    Ok((rows, matrix))
 }

@@ -4,6 +4,9 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use server::run;
+pub(crate) fn valid_asset(route: &str) -> bool {
+    server::asset(route).is_some()
+}
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -23,6 +26,9 @@ pub struct Options {
     /// Optional matching species bundle directory for searching other birds
     #[arg(long)]
     bundle: Option<PathBuf>,
+    /// Additional TOML verdict profile for the photo selector (repeatable)
+    #[arg(long = "profile", value_name = "FILE")]
+    profiles: Vec<PathBuf>,
 }
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -369,3 +375,54 @@ pub(crate) fn directory(path: &Path) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests;
+pub(crate) struct Snapshot(Feedback);
+
+pub(crate) fn snapshot(dir: &Path, hash: &str, required: bool) -> Result<Option<Snapshot>> {
+    let file = dir.join("feedback.json");
+    if !file.try_exists()? {
+        ensure!(
+            !required
+                && !dir.join("observations.json").exists()
+                && !dir.join("observations.csv").exists(),
+            "Missing feedback.json for saved decisions"
+        );
+        return Ok(None);
+    }
+    let f: Feedback = serde_json::from_slice(&fs::read(file)?)?;
+    ensure!(
+        f.version == 1 && f.report_sha256 == hash,
+        "Feedback belongs to a different report"
+    );
+    let path = dir.join("observations.json");
+    if path.try_exists()? {
+        let doc: Value = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(
+            doc["revision"] == f.revision && doc["report_sha256"] == hash,
+            "Stale observation export"
+        );
+    }
+    Ok(Some(Snapshot(f)))
+}
+
+impl Snapshot {
+    pub(crate) fn save_copy(mut self, dir: &Path, report: &Value) -> Result<()> {
+        let f = &mut self.0;
+        for (id, review) in &mut f.photos {
+            validate(
+                review,
+                report["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["photo_id"] == *id)
+                    .context("Unknown saved photo")?,
+            )?;
+        }
+        f.report_sha256 = crate::evidence::hash(&fs::read(dir.join("results.json"))?);
+        let (json, csv) = f.exports(report)?;
+        fs::write(dir.join("feedback.json"), serde_json::to_vec_pretty(f)?)?;
+        fs::write(dir.join("observations.json"), json)?;
+        fs::write(dir.join("observations.csv"), csv)?;
+        Ok(())
+    }
+}

@@ -98,7 +98,7 @@ window.editor=(()=>{
    badge(x,title)
   });
   const old=$("filter").value;
-  options("filter",filters.map(([k,t,f])=>[k,t,photos.filter(f).length]).filter(a=>a[2]).map(([k,t,n])=>[k,t+" ("+n+")"]));
+  refreshFilters();
   $("filter").value=[...$("filter").options].some(o=>o.value===old)?old:"all";
  }
  function change(entries,remember=true){
@@ -127,7 +127,7 @@ window.editor=(()=>{
  function initial(){
   const k=accepted(current())[0]?.[0];
   if(k)return k;
-  const primary=p.verdict?.primary_region;
+  const primary=p.verdict?.primary_region??(regional?p.regions[0]?.id:null);
   return primary!=null&&!excluded(current().regions[primary])?String(primary):"frame"
  }
  function manuals(){
@@ -212,7 +212,7 @@ window.editor=(()=>{
  const species=new Map();
  function add(s){if(s?.id&&s.rank!=="genus"&&s.scientific)species.set(s.id,taxon(s))}
  JSON.parse($("taxa").textContent).forEach(add);
- for(const x of photos){x.suggestions.forEach(add);for(const r of x.regions)r.original?.forEach(add)}
+ for(const x of photos){x.suggestions.forEach(add);for(const r of x.regions){r.original?.forEach(add);r.fused?.forEach(add)}}
  const catalog=Array.from(species.values(),s=>[s,(s.common+" "+s.scientific+" "+(german[s.scientific]||"")).toLowerCase()]);
  function search(){
   const input=node("input"),results=node("div",null,"matches");
@@ -233,7 +233,8 @@ window.editor=(()=>{
   $("strip").hidden=!p.regions.length&&!manuals().length;
   if(!updating)article.scrollTop=0;
   panel.replaceChildren();summary.replaceChildren();
-  original.open=!reviews.has(p.photo_id);
+  original.open=!!alternatives.length||!!report.source_report_sha256||!reviews.has(p.photo_id);
+  if(alternatives.length||report.source_report_sha256)original.querySelector("summary").textContent="Photo verdict · "+active.name;
   original.hidden=!p.verdict&&!p.surprises?.length;
   model.open=!excluded(v)&&!manual&&data.status!=="no_bird";
   model.querySelector("summary").textContent="Model evidence for "+scope(k).toLowerCase();

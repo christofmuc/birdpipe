@@ -28,6 +28,7 @@ csv = "1"
 roxmltree = "0.21"
 tiny_http = "0.12"
 getrandom = "0.4"
+toml = { version = "0.9", default-features = false, features = ["serde", "parse", "std"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console"] }

@@ -124,6 +124,15 @@ impl Session {
             json!({})
         };
         let (taxa, bundle) = labels(options.bundle.clone(), &report)?;
+        let profiles = crate::replay::review_profiles(&root, &report, &options.profiles).or_else(
+            |e| -> Result<Value> {
+                if !options.profiles.is_empty() {
+                    return Err(e);
+                }
+                eprintln!("Profile switching unavailable: {e:#}");
+                Ok(json!([]))
+            },
+        )?;
         let html = crate::review::template(bundle.as_deref())
             .replace("<title>", r#"<link rel="icon" href="data:,"><title>"#)
             .replace("connect-src 'none'", "connect-src 'self'")
@@ -139,9 +148,10 @@ impl Session {
             .split_once(r#"id="references">{}</script>"#)
             .context("Review template")?;
         let html = format!(
-            r#"{before}id="references">{}</script><script type="application/json" id="taxa">{}</script>{after}"#,
+            r#"{before}id="references">{}</script><script type="application/json" id="taxa">{}</script><script type="application/json" id="profiles">{}</script>{after}"#,
             script_data(&refs)?,
-            script_data(&taxa)?
+            script_data(&taxa)?,
+            script_data(&profiles)?
         );
         let s = Self {
             root,
@@ -200,7 +210,7 @@ fn field<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
         .find(|h| h.field.equiv(name))
         .map(|h| h.value.as_str())
 }
-fn asset(route: &str) -> Option<&'static str> {
+pub(super) fn asset(route: &str) -> Option<&'static str> {
     let (dir, file) = route.split_once('/')?;
     if !file
         .bytes()

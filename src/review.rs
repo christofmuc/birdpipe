@@ -490,12 +490,16 @@ fn write_report(dir: &Path, report: &mut Value, photos: &[Photo], bundle: &Path)
         fs::copy(&photo.path, dir.join(&name))?;
         report["results"][i]["report_image"] = json!(name);
     }
+    render(dir, report, Some(bundle))
+}
+
+pub(crate) fn render(dir: &Path, report: &Value, bundle: Option<&Path>) -> Result<()> {
     fs::write(dir.join("results.json"), serde_json::to_vec_pretty(report)?)?;
     // Escape the HTML parser's script terminator, even for hostile filenames.
     let data = serde_json::to_string(report)?.replace('<', "\\u003c");
     fs::write(
         dir.join("index.html"),
-        template(Some(bundle)).replace("__REPORT_DATA__", &data),
+        template(bundle).replace("__REPORT_DATA__", &data),
     )?;
     Ok(())
 }
